@@ -74,6 +74,15 @@
             android:textSize="16sp" />
 
         <TextView
+            android:id="@+id/tvPlayerEngine"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="Trình phát TV: Đang kiểm tra SmartTube..."
+            android:textColor="#4ade80"
+            android:textSize="15sp" />
+
+        <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="20dp"
