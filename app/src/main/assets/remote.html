@@ -128,9 +128,9 @@ let searchMode='karaoke';document.querySelectorAll('.modebtn').forEach(b=>b.oncl
   if(!btn) return;
   if(!SR || !window.isSecureContext){
     btn.onclick = () => {
-      st.textContent = !window.isSecureContext
-        ? (/iP(hone|ad|od)/i.test(navigator.userAgent) ? 'Chạm biểu tượng 🎤 góc dưới bàn phím để tìm bằng giọng nói.' : 'Chạm biểu tượng 🎤 trên bàn phím để tìm bằng giọng nói.')
-        : 'Trình duyệt không hỗ trợ nhận dạng giọng nói.';
+      input.value = '';
+      $('clear').hidden = true;
+      st.textContent = 'Chạm nút 🎤 trên bàn phím điện thoại để đọc tên bài hát.';
       input.focus();
     };
     return;
