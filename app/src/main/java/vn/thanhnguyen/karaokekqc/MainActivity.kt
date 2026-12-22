@@ -104,7 +104,7 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
         mainHandler.post {
             val cmd = if (state.paused) "pauseVideo" else "playVideo"
             playerWebView.evaluateJavascript(
-                "var f=document.getElementById('yt');if(f)f.contentWindow.postMessage('{"event":"command","func":"$cmd","args":""}','*');",
+                "var f=document.getElementById('yt');if(f)f.contentWindow.postMessage('{\"event\":\"command\",\"func\":\"$cmd\",\"args\":\"\"}','*');",
                 null
             )
             showBanner(if (state.paused) "Đã tạm dừng" else "Tiếp tục phát")
@@ -126,7 +126,7 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
     override fun onSeek(posSec: Int) {
         mainHandler.post {
             playerWebView.evaluateJavascript(
-                "var f=document.getElementById('yt');if(f)f.contentWindow.postMessage('{"event":"command","func":"seekTo","args":[$posSec,true]}','*');",
+                "var f=document.getElementById('yt');if(f)f.contentWindow.postMessage('{\"event\":\"command\",\"func\":\"seekTo\",\"args\":[$posSec,true]}','*');",
                 null
             )
         }
