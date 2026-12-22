@@ -46,6 +46,7 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
     private val hideToastRunnable = Runnable { tvToastOverlay.visibility = View.GONE }
     private val port = 8080
 
+    // Safe ad-network hosts only (avoids breaking YouTube core playback)
     private val blockedHosts = listOf(
         "doubleclick.net",
         "googlesyndication.com",
@@ -62,12 +63,7 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
 
     private val blockedPathKeywords = listOf(
         "/pagead/",
-        "/api/stats/ads",
-        "/ptracking",
-        "/get_midroll_info",
-        "/youtubei/v1/log_event",
-        "ad_break",
-        "adformat="
+        "/api/stats/ads"
     )
 
     private inner class KqcBridge {
@@ -102,7 +98,6 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
             mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
             loadWithOverviewMode = true
             useWideViewPort = true
-            // Use desktop Chrome UA so YouTube serves HD 1080p/720p streams cleanly
             userAgentString = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
         }
         playerWebView.setBackgroundColor(Color.BLACK)
@@ -170,43 +165,99 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
                 style.id = 'kqc-fs-style';
                 style.textContent = [
                   'html,body{background:#000!important;overflow:hidden!important;margin:0!important;padding:0!important;width:100vw!important;height:100vh!important;}',
-                  'ytd-masthead,#masthead-container,#secondary,#below,#comments,#guide,#page-manager ytd-watch-flexy #columns #secondary,ytm-mobile-topbar-renderer,header,.mobile-topbar-header,.player-controls-top,.player-controls-bottom,ytm-pivot-bar-renderer,ytm-watch-next-secondary-results-renderer,ytm-slim-video-metadata-section-renderer,.ytp-chrome-top,.ytp-chrome-bottom,.ytp-gradient-top,.ytp-gradient-bottom,.ytp-watermark,.ytp-paid-content-overlay,.ytp-ce-element,.ytp-cards-teaser,.caption-window,.ytp-caption-window-container,.ytp-ad-overlay-container,.ytp-ad-module,.ad-container,.video-ads,ytm-promoted-sparkles-web-renderer,ytm-companion-ad-renderer,ytm-promoted-video-renderer,ytd-ad-slot-renderer,.ytp-ad-player-overlay,.ytm-unmute-button,.unmute-btn{display:none!important;visibility:hidden!important;opacity:0!important;pointer-events:none!important;}',
-                  'video{position:fixed!important;top:0!important;left:0!important;width:100vw!important;height:100vh!important;object-fit:contain!important;background:#000!important;z-index:2147483647!important;}'
+                  'ytd-masthead,#masthead-container,#secondary,#below,#comments,#guide,ytm-mobile-topbar-renderer,header,.mobile-topbar-header,.player-controls-top,.player-controls-bottom,ytm-pivot-bar-renderer,ytm-watch-next-secondary-results-renderer,ytm-slim-video-metadata-section-renderer,.ytp-chrome-top,.ytp-chrome-bottom,.ytp-gradient-top,.ytp-gradient-bottom,.ytp-watermark,.ytp-paid-content-overlay,.ytp-ce-element,.ytp-cards-teaser,.ytp-large-play-button,.caption-window,.ytp-caption-window-container,.ytp-ad-overlay-container,.ytp-ad-module,.ad-container,.video-ads,ytm-promoted-sparkles-web-renderer,ytm-companion-ad-renderer,ytm-promoted-video-renderer,ytd-ad-slot-renderer,.ytp-ad-player-overlay,.ytm-unmute-button,.unmute-btn{display:none!important;visibility:hidden!important;opacity:0!important;pointer-events:none!important;}',
+                  'video{position:fixed!important;top:0!important;left:0!important;width:100vw!important;height:100vh!important;object-fit:contain!important;background:#000!important;z-index:2147483647!important;}',
+                  'video::-webkit-media-controls-overlay-play-button{display:none!important;-webkit-appearance:none!important;}'
                 ].join('');
                 document.head.appendChild(style);
               }
-              try {
-                var p = document.getElementById('movie_player');
-                if (p) {
-                  if (typeof p.setPlaybackQualityRange === 'function') p.setPlaybackQualityRange('hd720', 'hd1080');
-                  if (typeof p.setPlaybackQuality === 'function') p.setPlaybackQuality('hd1080');
-                  if (typeof p.unMute === 'function') p.unMute();
-                  if (typeof p.setVolume === 'function') p.setVolume(100);
+
+              function clickSkipAds() {
+                var selectors = [
+                  '.ytp-ad-skip-button',
+                  '.ytp-ad-skip-button-modern',
+                  '.ytp-skip-ad-button',
+                  '.ytp-ad-overlay-close-button',
+                  '[class*="skip-ad"]',
+                  '[class*="ad-skip"]'
+                ];
+                for (var i = 0; i < selectors.length; i++) {
+                  var el = document.querySelector(selectors[i]);
+                  if (el && el.offsetParent !== null) {
+                    el.click();
+                    return true;
+                  }
                 }
-              } catch (e) {}
+                var btns = document.querySelectorAll('button, [role="button"]');
+                for (var j = 0; j < btns.length; j++) {
+                  var txt = (btns[j].innerText || btns[j].textContent || '').trim().toLowerCase();
+                  if (!txt) continue;
+                  if (txt === 'bỏ qua' || txt === 'bỏ qua quảng cáo' || txt === 'skip' || txt === 'skip ad' || txt === 'skip ads') {
+                    btns[j].click();
+                    return true;
+                  }
+                }
+                return false;
+              }
+
+              function clickContinueWatching() {
+                var confirmBtn = document.querySelector('#confirm-button button, yt-confirm-dialog-renderer #confirm-button button');
+                if (confirmBtn) {
+                  confirmBtn.click();
+                  return true;
+                }
+                var dialogs = document.querySelectorAll('tp-yt-paper-dialog, ytd-popup-container, .yt-dialog, [role="dialog"], ytm-dialog');
+                for (var d = 0; d < dialogs.length; d++) {
+                  var db = dialogs[d].querySelectorAll('button, [role="button"], yt-button-renderer');
+                  for (var k = 0; k < db.length; k++) {
+                    var t = (db[k].innerText || db[k].textContent || '').trim().toLowerCase();
+                    if (t === 'có' || t === 'tiếp tục' || t === 'tiếp tục xem' || t === 'yes' || t === 'continue' || t === 'continue watching') {
+                      db[k].click();
+                      return true;
+                    }
+                  }
+                }
+                return false;
+              }
+
+              function recoverIfPlayerError() {
+                var err = document.querySelector('.ytp-error, ytm-player-error-message-renderer');
+                var errText = err ? (err.innerText || err.textContent || '').toLowerCase() : '';
+                if (err && (errText.indexOf('lỗi') !== -1 || errText.indexOf('error') !== -1 || errText.indexOf('thử lại') !== -1)) {
+                  var now = Date.now();
+                  if (!window.__kqcLastReload || now - window.__kqcLastReload > 8000) {
+                    window.__kqcLastReload = now;
+                    location.reload();
+                  }
+                }
+              }
+
               window.__kqcTimer = setInterval(function(){
+                clickContinueWatching();
+                clickSkipAds();
+                recoverIfPlayerError();
+
                 var cc = document.querySelector('.ytp-subtitles-button[aria-pressed="true"]');
                 if (cc) cc.click();
                 var unmute = document.querySelector('.ytm-unmute-button, .ytp-unmute, button[aria-label*="Unmute"], button[aria-label*="Bật tiếng"]');
                 if (unmute) unmute.click();
-                var adShowing = document.querySelector('.ad-showing, .ad-interrupting');
-                var skip = document.querySelector('.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button, .ytp-ad-overlay-close-button');
-                if (skip) skip.click();
+
                 var p = document.getElementById('movie_player');
                 if (p && !window.__kqcHdSet) {
                   try {
                     if (typeof p.setPlaybackQualityRange === 'function') p.setPlaybackQualityRange('hd720', 'hd1080');
                     if (typeof p.setPlaybackQuality === 'function') p.setPlaybackQuality('hd1080');
+                    if (typeof p.unMute === 'function') p.unMute();
+                    if (typeof p.setVolume === 'function') p.setVolume(100);
                     window.__kqcHdSet = true;
                   } catch (e) {}
                 }
+
+                var adShowing = document.querySelector('.ad-showing, .ad-interrupting');
                 var v = document.querySelector('video');
                 if (v) {
                   if (adShowing) {
                     v.muted = true;
-                    if (isFinite(v.duration) && v.duration > 0 && v.currentTime < v.duration - 0.3) {
-                      v.currentTime = v.duration;
-                    }
                     v.play().catch(function(){});
                     return;
                   }
@@ -222,7 +273,7 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
                     });
                   }
                 }
-              }, 350);
+              }, 400);
             })();
         """.trimIndent()
         playerWebView.evaluateJavascript(js, null)
