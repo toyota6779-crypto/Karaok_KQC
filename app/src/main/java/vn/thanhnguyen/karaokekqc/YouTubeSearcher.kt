@@ -10,8 +10,8 @@ import java.net.URLEncoder
 import java.util.regex.Pattern
 
 object YouTubeSearcher {
-    private val ID_REGEX = Pattern.compile("(?:youtu\.be/|v=|embed/|shorts/)([A-Za-z0-9_-]{11})")
-    private val INITIAL_DATA_REGEX = Pattern.compile("var ytInitialData\s*=\s*(\{.*?\});</script>", Pattern.DOTALL)
+    private val ID_REGEX = Pattern.compile("(?:youtu\\.be/|v=|embed/|shorts/)([A-Za-z0-9_-]{11})")
+    private val INITIAL_DATA_REGEX = Pattern.compile("var ytInitialData\\s*=\\s*(\\{.*?\\});</script>", Pattern.DOTALL)
 
     fun extractVideoId(raw: String): String {
         val trimmed = raw.trim()
