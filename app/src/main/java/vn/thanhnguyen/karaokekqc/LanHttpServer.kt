@@ -104,7 +104,8 @@ class LanHttpServer(
                     }
                     "/search" -> {
                         val q = queryMap["q"] ?: ""
-                        val results = YouTubeSearcher.search(q)
+                        val mode = queryMap["mode"] ?: "karaoke"
+                        val results = YouTubeSearcher.search(q, mode = mode)
                         sendJson(out, JSONObject().put("results", results))
                     }
                     "/add" -> {

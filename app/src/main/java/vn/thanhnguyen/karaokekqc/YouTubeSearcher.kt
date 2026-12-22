@@ -10,8 +10,8 @@ import java.net.URLEncoder
 import java.util.regex.Pattern
 
 object YouTubeSearcher {
-    private val ID_REGEX = Pattern.compile("(?:youtu\.be/|v=|embed/|shorts/)([A-Za-z0-9_-]{11})")
-    private val INITIAL_DATA_REGEX = Pattern.compile("var ytInitialData\s*=\s*(\{.*?\});</script>", Pattern.DOTALL)
+    private val ID_REGEX = Pattern.compile("(?:youtu\\.be/|v=|embed/|shorts/)([A-Za-z0-9_-]{11})")
+    private val INITIAL_DATA_REGEX = Pattern.compile("var ytInitialData\\s*=\\s*(\\{.*?\\});</script>", Pattern.DOTALL)
 
     fun extractVideoId(raw: String): String {
         val trimmed = raw.trim()
@@ -20,11 +20,18 @@ object YouTubeSearcher {
         return if (m.find()) m.group(1) ?: "" else ""
     }
 
-    fun search(query: String, limit: Int = 15): JSONArray {
+    fun search(query: String, mode: String = "karaoke", limit: Int = 15): JSONArray {
         val results = JSONArray()
-        if (query.isBlank()) return results
+        val cleanQuery = query.trim()
+        if (cleanQuery.isEmpty()) return results
+        val isKaraokeMode = !mode.equals("music", ignoreCase = true)
+        val effectiveQuery = if (isKaraokeMode && !cleanQuery.lowercase().contains("karaoke")) {
+            "$cleanQuery karaoke"
+        } else {
+            cleanQuery
+        }
         try {
-            val encoded = URLEncoder.encode(query, "UTF-8")
+            val encoded = URLEncoder.encode(effectiveQuery, "UTF-8")
             val url = URL("https://www.youtube.com/results?search_query=$encoded")
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
@@ -56,6 +63,12 @@ object YouTubeSearcher {
                     if (id.length != 11) continue
                     val title = readText(v.optJSONObject("title"))
                     val channel = readText(v.optJSONObject("ownerText"))
+                    val titleLower = title.lowercase()
+                    val channelLower = channel.lowercase()
+                    val hasKaraoke = titleLower.contains("karaoke") || channelLower.contains("karaoke")
+                    if (isKaraokeMode && !hasKaraoke) continue
+                    if (!isKaraokeMode && titleLower.contains("karaoke")) continue
+
                     val len = v.optJSONObject("lengthText")?.optString("simpleText") ?: ""
                     val views = v.optJSONObject("shortViewCountText")?.optString("simpleText")
                         ?: v.optJSONObject("viewCountText")?.optString("simpleText") ?: ""
