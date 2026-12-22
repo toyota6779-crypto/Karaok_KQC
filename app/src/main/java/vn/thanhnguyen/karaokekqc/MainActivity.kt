@@ -8,6 +8,8 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.media.AudioManager
+import android.net.wifi.WifiManager
+import android.os.PowerManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -65,6 +67,15 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
     private var qrBitmapCache: Bitmap? = null
     private var floatingQrView: View? = null
     private var askedOverlayPermission = false
+    private var wifiLock: WifiManager.WifiLock? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var lastKnownIp: String = ""
+    private val netRefreshRunnable = object : Runnable {
+        override fun run() {
+            refreshNetworkAndQrIfChanged()
+            mainHandler.postDelayed(this, 5000L)
+        }
+    }
 
     // SmartTube package names in priority order (v30.56+ changed to org.smarttube.stable)
     private val smartTubePackages = listOf(
@@ -135,18 +146,14 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
 
         setupFallbackWebView()
 
+        acquireKeepAliveLocks()
         val ip = getLocalIpAddress()
-        val lanUrl = "http://$ip:$port"
-        tvLanUrl.text = "$lanUrl  ·  iPhone HTTPS: https://$ip:8443"
-        val qrBitmap = generateQrBitmap(lanUrl, 512)
-        qrBitmapCache = qrBitmap
-        if (qrBitmap != null) {
-            ivQrLarge.setImageBitmap(qrBitmap)
-            ivQrMini.setImageBitmap(qrBitmap)
-        }
+        lastKnownIp = ip
+        updateLanUrlAndQr(ip)
 
-        lanServer = LanHttpServer(this, port, state, this, lanIp = ip, httpsPort = 8443)
+        lanServer = LanHttpServer(this, port, state, this, lanIp = ip, httpsPort = 8443) { mainHandler.post { updateLanUrlAndQr(lastKnownIp) } }
         lanServer.start()
+        mainHandler.postDelayed(netRefreshRunnable, 5000L)
         updateEngineStatusUi()
         updateOverlayStatusUi()
         updateQueueUi()
@@ -163,9 +170,62 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
 
     override fun onDestroy() {
         super.onDestroy()
+        mainHandler.removeCallbacks(netRefreshRunnable)
+        releaseKeepAliveLocks()
         hideFloatingQrOverlay()
         lanServer.stop()
         playerWebView.destroy()
+    }
+
+    private fun acquireKeepAliveLocks() {
+        try {
+            val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            @Suppress("DEPRECATION")
+            val wl = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "KaraokeKQC:WifiLock")
+            wl.setReferenceCounted(false)
+            if (!wl.isHeld) wl.acquire()
+            wifiLock = wl
+        } catch (_: Exception) {}
+        try {
+            val pm = applicationContext.getSystemService(Context.POWER_SERVICE) as PowerManager
+            val kl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "KaraokeKQC:CpuLock")
+            kl.setReferenceCounted(false)
+            if (!kl.isHeld) kl.acquire()
+            wakeLock = kl
+        } catch (_: Exception) {}
+    }
+
+    private fun releaseKeepAliveLocks() {
+        try { wifiLock?.let { if (it.isHeld) it.release() } } catch (_: Exception) {}
+        try { wakeLock?.let { if (it.isHeld) it.release() } } catch (_: Exception) {}
+        wifiLock = null
+        wakeLock = null
+    }
+
+    private fun updateLanUrlAndQr(ip: String) {
+        val lanUrl = "http://$ip:$port"
+        val httpOk = if (::lanServer.isInitialized && lanServer.httpReady) "HTTP ✓" else "HTTP ..."
+        val httpsPart = if (::lanServer.isInitialized && lanServer.httpsReady) {
+            "  ·  HTTPS: https://$ip:8443 ✓"
+        } else {
+            ""
+        }
+        tvLanUrl.text = "$lanUrl ($httpOk)$httpsPart"
+        val qrBitmap = generateQrBitmap(lanUrl, 512)
+        qrBitmapCache = qrBitmap
+        if (qrBitmap != null) {
+            ivQrLarge.setImageBitmap(qrBitmap)
+            ivQrMini.setImageBitmap(qrBitmap)
+        }
+    }
+
+    private fun refreshNetworkAndQrIfChanged() {
+        val ip = getLocalIpAddress()
+        if (ip != "0.0.0.0" && ip != lastKnownIp) {
+            lastKnownIp = ip
+            lanServer.lanIp = ip
+            updateLanUrlAndQr(ip)
+        }
     }
 
     private fun canDrawQrOverlay(): Boolean {

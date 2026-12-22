@@ -38,24 +38,26 @@ svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 .dplayer.minimized .dplayer-stage{display:none}
 .dplayer.expanded{position:fixed;inset:0;margin:0;z-index:9999;border-radius:0;border:0;display:flex;flex-direction:column}
 .dplayer.expanded .dplayer-stage{flex:1;aspect-ratio:auto;height:auto}
+.desktop-left{display:contents}
 @media (min-width:900px){
-  body.is-desktop{max-width:100%!important;margin:0!important;padding:12px 14px 86px!important}
-  body.is-desktop .desktop-split{display:grid;grid-template-columns:6fr 4fr;gap:14px;align-items:stretch;width:100%;margin-bottom:14px}
-  body.is-desktop .dplayer{margin:0;display:flex;flex-direction:column;height:100%}
-  body.is-desktop .dplayer.minimized{height:auto;align-self:start}
-  body.is-desktop .dplayer-stage{max-height:56vh}
-  body.is-desktop #top{position:static!important;top:auto!important;margin:0!important;padding:18px 20px!important;background:var(--s1)!important;border:1px solid var(--line)!important;border-radius:14px!important;display:flex!important;flex-direction:column!important;justify-content:center!important;gap:14px!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;min-width:0}
-  body.is-desktop #top .now{display:flex;flex-direction:column;align-items:center;text-align:center;gap:12px}
-  body.is-desktop #top .now .art{width:100%!important;max-width:260px!important;aspect-ratio:16/9!important;height:auto!important;flex:none!important;border-radius:10px!important}
-  body.is-desktop #top .now .info{width:100%;min-width:0}
-  body.is-desktop #top .now .t{font-size:19px!important;line-height:1.35!important;-webkit-line-clamp:2}
-  body.is-desktop #top .seek{margin-top:4px!important}
-  body.is-desktop #top .prog{padding-top:4px!important}
-  body.is-desktop main{width:100%!important;max-width:100%!important;padding:0!important}
-  body.is-desktop .search{position:relative!important;top:0!important;padding:10px 0 8px!important;background:transparent!important}
+  body.is-desktop{max-width:100%!important;margin:0!important;padding:12px 14px 76px!important}
+  body.is-desktop .desktop-split{display:grid;grid-template-columns:6fr 4fr;gap:14px;align-items:start;width:100%}
+  body.is-desktop .desktop-left{display:flex;flex-direction:column;gap:12px;position:sticky;top:12px;min-width:0}
+  body.is-desktop .dplayer{margin:0;display:flex;flex-direction:column}
+  body.is-desktop .dplayer.minimized{height:auto}
+  body.is-desktop .dplayer-stage{max-height:58vh}
+  body.is-desktop #top{position:static!important;top:auto!important;margin:0!important;padding:14px 18px!important;background:var(--s1)!important;border:1px solid var(--line)!important;border-radius:14px!important;display:flex!important;flex-direction:column!important;gap:8px!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;min-width:0}
+  body.is-desktop #top .now{display:flex;flex-direction:row;align-items:center;text-align:left;gap:12px}
+  body.is-desktop #top .now .art{width:96px!important;height:54px!important;flex:0 0 96px!important;border-radius:8px!important}
+  body.is-desktop #top .now .info{flex:1;min-width:0}
+  body.is-desktop #top .now .t{font-size:16px!important;line-height:21px!important;-webkit-line-clamp:1}
+  body.is-desktop #top .seek{margin-top:0!important;padding:8px 0!important}
+  body.is-desktop #top .prog{margin-top:-2px!important}
+  body.is-desktop main{width:100%!important;max-width:100%!important;padding:0!important;min-width:0;max-height:calc(100vh - 96px);overflow-y:auto;padding-right:4px!important}
+  body.is-desktop .search{position:sticky!important;top:0!important;padding:0 0 10px!important;background:var(--bg)!important;z-index:6}
   body.is-desktop .list{padding:0!important}
   body.is-desktop .group{margin:0 0 12px!important}
-  body.is-desktop .head{padding:14px 0 8px!important}
+  body.is-desktop .head{padding:6px 0 8px!important}
   body.is-desktop .tabs{left:0;right:0}
 }
 /* Mic Permission Dialog (Android / PC / iOS) */
@@ -142,7 +144,7 @@ svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 <script>
 const token=new URLSearchParams(location.search).get('token');let waitingSignature='',tone=0,lostMessage=false,scoreAt=null,msgTimer=0,current=null;
 const $=id=>document.getElementById(id);
-async function api(path,data){const ctl=new AbortController(),t=setTimeout(()=>ctl.abort(),5000);try{const r=await fetch(path+(path.includes('?')?'&':'?')+'token='+encodeURIComponent(token),Object.assign({cache:'no-store',signal:ctl.signal},data?{method:'POST',headers:{'Content-Type':'application/json; charset=utf-8'},body:JSON.stringify(data)}:{}));const j=await r.json();if(!r.ok)throw Error(j.error||'Không kết nối được TV');return j}catch(e){if(e.name==='AbortError')throw Error('TV không phản hồi');throw e}finally{clearTimeout(t)}}
+async function api(path,data){const ctl=new AbortController(),ms=path.startsWith('/search')?12000:8000,t=setTimeout(()=>ctl.abort(),ms);try{const r=await fetch(path+(path.includes('?')?'&':'?')+'token='+encodeURIComponent(token),Object.assign({cache:'no-store',signal:ctl.signal},data?{method:'POST',headers:{'Content-Type':'application/json; charset=utf-8'},body:JSON.stringify(data)}:{}));const j=await r.json();if(!r.ok)throw Error(j.error||'Không kết nối được TV');return j}catch(e){if(e.name==='AbortError')throw Error('TV không phản hồi');throw e}finally{clearTimeout(t)}}
 function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e}
 function icon(name){const s=document.createElementNS('http://www.w3.org/2000/svg','svg'),u=document.createElementNS('http://www.w3.org/2000/svg','use');u.setAttribute('href','#i-'+name);s.append(u);return s}
 function iconBtn(name,label,cls){const b=el('button','ib'+(cls?' '+cls:''));b.setAttribute('aria-label',label);b.append(icon(name));return b}
@@ -456,7 +458,7 @@ async function refresh(){const j=await api('/state?phone=1');controls(j);const c
 const signature=JSON.stringify(j.waiting);if(signature===waitingSignature)return;waitingSignature=signature;$('badge').textContent=j.waiting.length||'';$('queueCount').textContent=j.waiting.length?j.waiting.length+' bài':'';const box=$('waiting');box.replaceChildren();j.waiting.forEach((s,i)=>{const d=el('div','row qrow'),info=el('div','info'),acts=el('div','qacts');info.append(el('div','t',s.title),meta(s,s.len));acts.append(act('play','Phát ngay','/play',s.key),act('top','Ưu tiên','/priority',s.key),act('trash','Xóa','/remove',s.key,'del'));d.append(el('span','no',String(i+1)),thumb(s),info,acts);box.append(d)});if(!j.waiting.length)box.append(el('div','status','Trống'))}
 let pollTimer=0,fails=0,polling=false,disconnected=false;
 function setConn(on){const c=$('conn');c.className='dot '+(on?'on':'off');c.setAttribute('aria-label',on?'Đã kết nối':'Mất kết nối')}
-async function poll(){if(polling||disconnected)return;polling=true;clearTimeout(pollTimer);try{await refresh();fails=0;setConn(true);if(lostMessage){lostMessage=false;message('')}}catch(e){fails++;setConn(false);if(fails>2){lostMessage=true;message('Mất kết nối với TV',true)}}finally{polling=false;if(!disconnected)pollTimer=setTimeout(poll,document.hidden?6000:fails?Math.min(800*fails,5000):1500)}}
+async function poll(){if(polling||disconnected)return;polling=true;clearTimeout(pollTimer);try{await refresh();fails=0;setConn(true);if(lostMessage){lostMessage=false;message('')}}catch(e){fails++;setConn(false);if(fails>4){lostMessage=true;message('Mất kết nối với TV · Đang tự kết nối lại…',true)}}finally{polling=false;if(!disconnected)pollTimer=setTimeout(poll,document.hidden?5000:fails?Math.min(700*fails,3000):1500)}}
 $('disconnect').onclick=async()=>{disconnected=true;clearTimeout(pollTimer);$('gone').hidden=false;while(polling)await new Promise(r=>setTimeout(r,50));try{await api('/disconnect',{})}catch(e){}};
 $('reconnect').onclick=()=>{disconnected=false;fails=0;$('gone').hidden=true;poll()};
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll()});addEventListener('online',poll);addEventListener('pageshow',poll);addEventListener('focus',poll);poll();
@@ -483,12 +485,17 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll()});a
   const split = document.createElement('div');
   split.id = 'desktopSplit';
   split.className = 'desktop-split';
+  const leftCol = document.createElement('div');
+  leftCol.id = 'desktopLeft';
+  leftCol.className = 'desktop-left';
   const topEl = document.getElementById('top');
   const mainEl = document.querySelector('main');
   if(mainEl && mainEl.parentNode){
     mainEl.parentNode.insertBefore(split, mainEl);
-    split.appendChild(wrap);
-    if(topEl) split.appendChild(topEl);
+    leftCol.appendChild(wrap);
+    if(topEl) leftCol.appendChild(topEl);
+    split.appendChild(leftCol);
+    split.appendChild(mainEl);
   }
 
   const stage = document.getElementById('dpStage');

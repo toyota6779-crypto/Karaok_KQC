@@ -11,6 +11,7 @@ import org.bouncycastle.asn1.x509.KeyPurposeId
 import org.bouncycastle.asn1.x509.KeyUsage
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
+import org.bouncycastle.jce.provider.BouncyCastleProvider
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 import java.io.File
 import java.io.FileInputStream
@@ -22,7 +23,6 @@ import java.security.KeyStore
 import java.security.PrivateKey
 import java.security.SecureRandom
 import java.security.cert.Certificate
-import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.util.Date
 import javax.net.ssl.KeyManagerFactory
@@ -30,7 +30,7 @@ import javax.net.ssl.SSLContext
 
 /**
  * Generates and caches a local Root CA + LAN IP server certificate (<= 395 days for iOS compliance)
- * so iPhone Safari/Chrome can trust https://<TV_IP>:8443 and allow native microphone access.
+ * using an explicit BouncyCastleProvider instance to avoid Android's stripped-down built-in "BC" provider.
  */
 object LocalCertManager {
 
@@ -42,6 +42,11 @@ object LocalCertManager {
     private const val SRV_IP_FILE = "kqc_srv_ip.txt"
     private const val SRV_ALIAS = "kqc_server"
 
+    @Volatile var lastError: String = ""
+        private set
+
+    private val bcProvider by lazy { BouncyCastleProvider() }
+
     data class SslBundle(
         val sslContext: SSLContext,
         val caDerBytes: ByteArray
@@ -49,6 +54,7 @@ object LocalCertManager {
 
     fun loadOrCreate(context: Context, lanIp: String): SslBundle? {
         return try {
+            lastError = ""
             val dir = context.filesDir
             val caStoreFile = File(dir, CA_FILE)
             val caCerFile = File(dir, CA_CER_FILE)
@@ -89,7 +95,8 @@ object LocalCertManager {
             sslContext.init(kmf.keyManagers, null, SecureRandom())
 
             SslBundle(sslContext = sslContext, caDerBytes = caCert.encoded)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            lastError = e.javaClass.simpleName + ": " + (e.message ?: "err")
             null
         }
     }
@@ -126,7 +133,7 @@ object LocalCertManager {
         val notBefore = Date(now - 24L * 3600L * 1000L)
         val notAfter = Date(now + 3650L * 24L * 3600L * 1000L) // 10 years
         val subject = X500Name("CN=Karaoke KQC Local CA, O=Thanh Nguyen, C=VN")
-        val serial = BigInteger(64, SecureRandom()).abs()
+        val serial = BigInteger(64, SecureRandom()).abs().add(BigInteger.ONE)
 
         val builder = JcaX509v3CertificateBuilder(
             subject,
@@ -142,9 +149,13 @@ object LocalCertManager {
             true,
             KeyUsage(KeyUsage.keyCertSign or KeyUsage.cRLSign)
         )
-        val signer = JcaContentSignerBuilder("SHA256withRSA").build(kp.private)
+        val signer = JcaContentSignerBuilder("SHA256withRSA")
+            .setProvider(bcProvider)
+            .build(kp.private)
         val holder = builder.build(signer)
-        return JcaX509CertificateConverter().getCertificate(holder)
+        return JcaX509CertificateConverter()
+            .setProvider(bcProvider)
+            .getCertificate(holder)
     }
 
     private fun buildServerCert(
@@ -159,7 +170,7 @@ object LocalCertManager {
         val notAfter = Date(now + 395L * 24L * 3600L * 1000L)
         val issuer = X500Name(caCert.subjectX500Principal.name)
         val subject = X500Name("CN=$lanIp, O=Karaoke KQC, C=VN")
-        val serial = BigInteger(64, SecureRandom()).abs()
+        val serial = BigInteger(64, SecureRandom()).abs().add(BigInteger.ONE)
 
         val builder = JcaX509v3CertificateBuilder(
             issuer,
@@ -194,9 +205,13 @@ object LocalCertManager {
             GeneralNames(names.toTypedArray())
         )
 
-        val signer = JcaContentSignerBuilder("SHA256withRSA").build(caKey)
+        val signer = JcaContentSignerBuilder("SHA256withRSA")
+            .setProvider(bcProvider)
+            .build(caKey)
         val holder = builder.build(signer)
-        return JcaX509CertificateConverter().getCertificate(holder)
+        return JcaX509CertificateConverter()
+            .setProvider(bcProvider)
+            .getCertificate(holder)
     }
 
     private fun savePkcs12(file: File, alias: String, key: PrivateKey, chain: Array<Certificate>) {

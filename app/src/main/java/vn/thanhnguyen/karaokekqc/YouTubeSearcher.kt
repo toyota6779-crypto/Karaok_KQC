@@ -35,8 +35,8 @@ object YouTubeSearcher {
             val url = URL("https://www.youtube.com/results?search_query=$encoded")
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = 8000
-                readTimeout = 8000
+                connectTimeout = 5000
+                readTimeout = 6000
                 setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36")
                 setRequestProperty("Accept-Language", "vi-VN,vi;q=0.9,en;q=0.8")
             }
