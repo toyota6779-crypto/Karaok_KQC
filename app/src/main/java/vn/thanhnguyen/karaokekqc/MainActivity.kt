@@ -54,28 +54,12 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
         Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLACK) }
     }
 
-    // Layer 1: Strong ad-network host filter (excludes core youtube/googlevideo playback hosts)
+    // Block only third-party ad networks — DO NOT tamper with YouTube's core
+    // player/ad_break/stats/imasdk endpoints so YouTube never drops the stream at ~52s.
     private val blockedHosts = listOf(
         "doubleclick.net",
-        "ad.doubleclick.net",
-        "googleads.g.doubleclick.net",
-        "stats.g.doubleclick.net",
-        "static.doubleclick.net",
-        "pubads.g.doubleclick.net",
-        "securepubads.g.doubleclick.net",
-        "cm.g.doubleclick.net",
         "googlesyndication.com",
-        "pagead2.googlesyndication.com",
-        "tpc.googlesyndication.com",
         "googleadservices.com",
-        "www.googleadservices.com",
-        "adservice.google.com",
-        "adservice.google.com.vn",
-        "ads.youtube.com",
-        "s0.2mdn.net",
-        "adclick.g.doubleclick.net",
-        "fundingchoicesmessages.google.com",
-        "imasdk.googleapis.com",
         "criteo.com",
         "criteo.net",
         "taboola.com",
@@ -90,24 +74,6 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
         "exoclick.com",
         "adsrvr.org",
         "scorecardresearch.com"
-    )
-
-    private val jsonAdPaths = listOf(
-        "/youtubei/v1/player/ad_break",
-        "/get_midroll_info"
-    )
-
-    private val blockedPathKeywords = listOf(
-        "/pagead/",
-        "/api/stats/ads",
-        "/pagead/interaction",
-        "/pagead/conversion",
-        "/pcs/activeview",
-        "/aclk?",
-        "&ad_type=",
-        "&adformat=",
-        "?adformat=",
-        "&oad="
     )
 
     private inner class KqcBridge {
@@ -135,8 +101,8 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
             mainHandler.post {
                 val song = state.current ?: return@post
                 val now = System.currentTimeMillis()
-                if (now - lastErrorReloadAt < 10_000L) return@post
-                if (errorRetryCount >= 3) return@post
+                if (now - lastErrorReloadAt < 15_000L) return@post
+                if (errorRetryCount >= 2) return@post
                 lastErrorReloadAt = now
                 errorRetryCount++
                 val resumeSec = if (secFromJs > lastKnownSec) secFromJs else lastKnownSec
@@ -181,7 +147,7 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
         playerWebView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         playerWebView.addJavascriptInterface(KqcBridge(), "KqcBridge")
 
-        // Remove Android WebView's giant white/black default video play poster
+        // Eliminate Android WebView's giant white/black default video play poster
         playerWebView.webChromeClient = object : WebChromeClient() {
             override fun getDefaultVideoPoster(): Bitmap {
                 return emptyPosterBitmap
@@ -198,28 +164,7 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
             override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
                 val uri = request?.url ?: return null
                 val host = (uri.host ?: "").lowercase()
-                val full = uri.toString().lowercase()
-
-                if (jsonAdPaths.any { full.contains(it) }) {
-                    return WebResourceResponse(
-                        "application/json",
-                        "utf-8",
-                        200,
-                        "OK",
-                        mapOf("Access-Control-Allow-Origin" to "*"),
-                        ByteArrayInputStream("{}".toByteArray())
-                    )
-                }
-
-                if (host.endsWith("googlevideo.com") && full.contains("/videoplayback")) {
-                    if (full.contains("&oad=") || full.contains("&adformat=")) {
-                        return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
-                    }
-                    return super.shouldInterceptRequest(view, request)
-                }
-
-                val isBlocked = blockedHosts.any { host == it || host.endsWith(".$it") } ||
-                    blockedPathKeywords.any { full.contains(it) }
+                val isBlocked = blockedHosts.any { host == it || host.endsWith(".$it") }
                 return if (isBlocked) {
                     WebResourceResponse("text/plain", "utf-8", 204, "No Content", emptyMap(), ByteArrayInputStream(ByteArray(0)))
                 } else {
@@ -272,57 +217,8 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
     private fun injectCleanHdPlayerJs() {
         val js = """
             (function(){
-              // Layer 2: JSON / Fetch ad-prune
-              function pruneAds(obj, depth){
-                if (!obj || typeof obj !== 'object' || depth > 5) return obj;
-                try {
-                  if (Array.isArray(obj.adPlacements)) obj.adPlacements = [];
-                  if (Array.isArray(obj.playerAds)) obj.playerAds = [];
-                  if (Array.isArray(obj.adSlots)) obj.adSlots = [];
-                  if (obj.adBreakHeartbeatParams) delete obj.adBreakHeartbeatParams;
-                  if (obj.adParams) delete obj.adParams;
-                  if (obj.playerResponse && typeof obj.playerResponse === 'object') pruneAds(obj.playerResponse, depth + 1);
-                  if (obj.response && typeof obj.response === 'object') pruneAds(obj.response, depth + 1);
-                } catch (e) {}
-                return obj;
-              }
-
-              if (!window.__kqcJsonPatched) {
-                window.__kqcJsonPatched = true;
-                try {
-                  var origParse = JSON.parse;
-                  JSON.parse = function(text, reviver){
-                    var parsed = origParse.call(this, text, reviver);
-                    if (parsed && typeof parsed === 'object' && (parsed.adPlacements || parsed.playerAds || parsed.adSlots || parsed.playerResponse)) {
-                      pruneAds(parsed, 0);
-                    }
-                    return parsed;
-                  };
-                } catch (e) {}
-                try { if (window.ytInitialPlayerResponse) pruneAds(window.ytInitialPlayerResponse, 0); } catch (e) {}
-                try {
-                  var origFetch = window.fetch;
-                  if (origFetch) {
-                    window.fetch = function(input, init){
-                      var url = (typeof input === 'string') ? input : (input && input.url ? input.url : '');
-                      if (url && (url.indexOf('/player/ad_break') !== -1 || url.indexOf('/api/stats/ads') !== -1 || url.indexOf('/pagead/') !== -1 || url.indexOf('doubleclick.net') !== -1)) {
-                        return Promise.resolve(new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } }));
-                      }
-                      return origFetch.apply(this, arguments).then(function(res){
-                        if (url && url.indexOf('/youtubei/v1/player') !== -1 && res && res.clone) {
-                          return res.clone().json().then(function(data){
-                            pruneAds(data, 0);
-                            return new Response(JSON.stringify(data), { status: res.status, statusText: res.statusText, headers: res.headers });
-                          }).catch(function(){ return res; });
-                        }
-                        return res;
-                      });
-                    };
-                  }
-                } catch (e) {}
-              }
-
-              // Layer 4: Cosmetic filter + instant fullscreen lock
+              // Clean fullscreen CSS & hide YouTube chrome/overlays (no JSON.parse/fetch patching
+              // so YouTube's ~52-second playback integrity check never fails or reloads mid-song)
               var cssText = [
                 'html,body{background:#000!important;overflow:hidden!important;margin:0!important;padding:0!important;width:100vw!important;height:100vh!important;}',
                 'ytd-masthead,#masthead-container,#masthead,#masthead-ad,#guide,#guide-button,yt-icon-button#guide-button,ytd-mini-guide-renderer,#secondary,#below,#comments,#player-ads,ytd-ad-slot-renderer,ytd-in-feed-ad-layout-renderer,ytd-display-ad-renderer,ytd-banner-promo-renderer,ytd-promoted-sparkles-web-renderer,ytm-mobile-topbar-renderer,header,.mobile-topbar-header,.player-controls-top,.player-controls-bottom,ytm-pivot-bar-renderer,ytm-watch-next-secondary-results-renderer,ytm-slim-video-metadata-section-renderer,.ytp-chrome-top,.ytp-chrome-top-buttons,.ytp-chrome-bottom,.ytp-gradient-top,.ytp-gradient-bottom,.ytp-progress-bar-container,.ytp-left-controls,.ytp-right-controls,.ytp-title,.ytp-watermark,.ytp-paid-content-overlay,.ytp-ce-element,.ytp-cards-teaser,.ytp-large-play-button,.ytp-bezel,.ytp-spinner,.ytp-cued-thumbnail-overlay,.ytp-cued-thumbnail-overlay-image,.ytp-player-content,.ytp-iv-video-content,.ytp-suggested-action,.caption-window,.ytp-caption-window-container,.ytp-ad-overlay-container,.ytp-ad-module,.ad-container,.video-ads,ytm-promoted-sparkles-web-renderer,ytm-companion-ad-renderer,ytm-promoted-video-renderer,.ytp-ad-player-overlay,.ytp-ad-player-overlay-layout,.ytp-ad-action-interstitial,.ytm-unmute-button,.unmute-btn{display:none!important;visibility:hidden!important;opacity:0!important;pointer-events:none!important;}',
@@ -342,7 +238,7 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
                   head.appendChild(style);
                 }
                 var v = document.querySelector('video');
-                if (v) {
+                if (v && v.style.position !== 'fixed') {
                   v.setAttribute('poster', 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7');
                   v.style.position = 'fixed';
                   v.style.top = '0';
@@ -356,7 +252,6 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
                 }
               }
 
-              // Layer 3: Auto-skip + 16x fast-forward + jump-to-end
               function clickSkipAds() {
                 var selectors = ['.ytp-ad-skip-button','.ytp-ad-skip-button-modern','.ytp-skip-ad-button','.ytp-ad-overlay-close-button','.ytp-ad-skip-button-slot button','[class*="skip-ad"]','[class*="ad-skip"]'];
                 for (var i = 0; i < selectors.length; i++) {
@@ -400,34 +295,36 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
                 return false;
               }
 
+              // ONLY trigger reload if the error overlay is ACTUALLY visible AND the video is truly stopped
               function recoverIfPlayerError() {
+                var v = document.querySelector('video');
+                if (v && !v.paused && v.readyState >= 2 && v.currentTime > 0) {
+                  window.__kqcErrTicks = 0;
+                  return;
+                }
                 var err = document.querySelector('.ytp-error, ytm-player-error-message-renderer');
-                var errText = err ? (err.innerText || err.textContent || '').toLowerCase() : '';
-                if (err && (errText.indexOf('lỗi') !== -1 || errText.indexOf('error') !== -1 || errText.indexOf('thử lại') !== -1)) {
-                  if (window.KqcBridge && typeof window.KqcBridge.onPlayerError === 'function') {
+                if (!err) { window.__kqcErrTicks = 0; return; }
+                var rect = err.getBoundingClientRect ? err.getBoundingClientRect() : null;
+                var visible = err.offsetParent !== null && rect && rect.height > 40 && rect.width > 80;
+                if (!visible) { window.__kqcErrTicks = 0; return; }
+                var errText = (err.innerText || err.textContent || '').toLowerCase();
+                if (errText.indexOf('đã xảy ra lỗi') !== -1 || errText.indexOf('an error occurred') !== -1) {
+                  window.__kqcErrTicks = (window.__kqcErrTicks || 0) + 1;
+                  // Wait ~2s (4 ticks) to make sure it isn't a transient blink before reloading
+                  if (window.__kqcErrTicks >= 4 && window.KqcBridge && typeof window.KqcBridge.onPlayerError === 'function') {
+                    window.__kqcErrTicks = 0;
                     window.KqcBridge.onPlayerError(Math.floor(window.__kqcLastGoodSec || 0));
                   }
                 }
               }
 
               ensureFullscreenStyle();
-
-              if (!window.__kqcObserver && window.MutationObserver && document.documentElement) {
-                window.__kqcObserver = new MutationObserver(function(){
-                  ensureFullscreenStyle();
-                  if (document.querySelector('.ad-showing, .ad-interrupting')) handleActiveAd();
-                });
-                window.__kqcObserver.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
-              }
-
               if (window.__kqcTimer) clearInterval(window.__kqcTimer);
               window.__kqcTimer = setInterval(function(){
                 ensureFullscreenStyle();
                 clickContinueWatching();
                 clickSkipAds();
                 recoverIfPlayerError();
-
-                if (window.ytInitialPlayerResponse) pruneAds(window.ytInitialPlayerResponse, 0);
 
                 var cc = document.querySelector('.ytp-subtitles-button[aria-pressed="true"]');
                 if (cc) cc.click();
@@ -472,7 +369,7 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
                     });
                   }
                 }
-              }, 350);
+              }, 500);
             })();
         """.trimIndent()
         playerWebView.evaluateJavascript(js, null)
@@ -514,7 +411,7 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
             miniQrCard.visibility = View.VISIBLE
             miniQrCard.bringToFront()
             playerWebView.evaluateJavascript(
-                "window.__kqcUserPaused = false; window.__kqcHdSet = false; window.__kqcLastGoodSec = 0; window.__kqcLastSentSec = 0;",
+                "window.__kqcUserPaused = false; window.__kqcHdSet = false; window.__kqcLastGoodSec = 0; window.__kqcLastSentSec = 0; window.__kqcErrTicks = 0;",
                 null
             )
             playerWebView.loadUrl("https://www.youtube.com/watch?v=${song.id}&vq=hd720")
