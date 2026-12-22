@@ -101,6 +101,7 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
             userAgentString = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
         }
         playerWebView.setBackgroundColor(Color.BLACK)
+        playerWebView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         playerWebView.addJavascriptInterface(KqcBridge(), "KqcBridge")
         playerWebView.webChromeClient = WebChromeClient()
         playerWebView.webViewClient = object : WebViewClient() {
@@ -245,8 +246,8 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
                 var p = document.getElementById('movie_player');
                 if (p && !window.__kqcHdSet) {
                   try {
-                    if (typeof p.setPlaybackQualityRange === 'function') p.setPlaybackQualityRange('hd720', 'hd1080');
-                    if (typeof p.setPlaybackQuality === 'function') p.setPlaybackQuality('hd1080');
+                    if (typeof p.setPlaybackQualityRange === 'function') p.setPlaybackQualityRange('large', 'hd720');
+                    if (typeof p.setPlaybackQuality === 'function') p.setPlaybackQuality('hd720');
                     if (typeof p.unMute === 'function') p.unMute();
                     if (typeof p.setVolume === 'function') p.setVolume(100);
                     window.__kqcHdSet = true;
@@ -261,8 +262,8 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
                     v.play().catch(function(){});
                     return;
                   }
-                  v.muted = false;
-                  v.volume = 1.0;
+                  if (v.muted) v.muted = false;
+                  if (v.volume !== 1.0) v.volume = 1.0;
                   if (v.paused && !window.__kqcUserPaused) {
                     v.play().catch(function(){});
                   }
@@ -273,7 +274,7 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
                     });
                   }
                 }
-              }, 400);
+              }, 700);
             })();
         """.trimIndent()
         playerWebView.evaluateJavascript(js, null)
@@ -308,7 +309,7 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
             miniQrCard.visibility = View.VISIBLE
             miniQrCard.bringToFront()
             playerWebView.evaluateJavascript("window.__kqcUserPaused = false; window.__kqcHdSet = false;", null)
-            playerWebView.loadUrl("https://www.youtube.com/watch?v=${song.id}&vq=hd1080")
+            playerWebView.loadUrl("https://www.youtube.com/watch?v=${song.id}&vq=hd720")
             showBanner("Đang phát: ${song.title}")
             updateQueueUi()
         }

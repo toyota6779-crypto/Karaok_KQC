@@ -21,6 +21,25 @@ svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 .modebar{display:flex;gap:8px;margin-top:8px}
 .modebtn{flex:1;height:36px;border:1px solid var(--line);border-radius:10px;background:var(--s1);color:var(--mute);font-size:14px;font-weight:600;cursor:pointer;transition:.15s}
 .modebtn.active{background:var(--acc);border-color:var(--acc);color:#0e0e11}
+
+/* Desktop / Laptop TV Player Frame */
+.dplayer{display:none;margin:12px 16px 6px;background:var(--s1);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.dplayer.show{display:block}
+.dplayer-bar{display:flex;align-items:center;gap:8px;padding:10px 14px;background:var(--s2);border-bottom:1px solid var(--line)}
+.dplayer-title{flex:1;min-width:0;font-size:14px;font-weight:700;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dplayer-tag{font-size:11px;font-weight:700;color:var(--acc);letter-spacing:.04em;text-transform:uppercase}
+.dplayer-btn{height:30px;padding:0 12px;border-radius:8px;border:1px solid var(--line);background:var(--s1);color:var(--ink);font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap}
+.dplayer-btn:hover{border-color:var(--acc);color:var(--acc)}
+.dplayer-stage{position:relative;width:100%;aspect-ratio:16/9;background:#000;display:flex;align-items:center;justify-content:center}
+.dplayer-stage iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+.dplayer-idle{text-align:center;color:var(--mute);padding:20px}
+.dplayer-idle b{display:block;font-size:28px;color:var(--acc);letter-spacing:.06em;margin-bottom:6px}
+.dplayer.minimized .dplayer-stage{display:none}
+.dplayer.expanded{position:fixed;inset:0;margin:0;z-index:9999;border-radius:0;border:0;display:flex;flex-direction:column}
+.dplayer.expanded .dplayer-stage{flex:1;aspect-ratio:auto;height:auto}
+@media (min-width:900px){
+  body.is-desktop{max-width:1100px!important}
+}
 /* Search */
 #voice.listening{color:#ff4d4f;animation:vpulse 1s infinite}
 @keyframes vpulse{0%,100%{transform:scale(1);opacity:1}50%{transform:scale(1.18);opacity:.65}}
@@ -126,11 +145,41 @@ let searchMode='karaoke';document.querySelectorAll('.modebtn').forEach(b=>b.oncl
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   const btn = $('voice'), input = $('query'), st = $('searchStatus');
   if(!btn) return;
-  if(!SR || !window.isSecureContext){
-    btn.onclick = () => {
-      input.value = '';
-      $('clear').hidden = true;
-      st.textContent = 'Chạm nút 🎤 trên bàn phím điện thoại để đọc tên bài hát.';
+  let micSel = document.getElementById('micSelect');
+  if(!micSel){
+    micSel = document.createElement('select');
+    micSel.id = 'micSelect';
+    micSel.hidden = true;
+    micSel.style.cssText = 'width:100%;margin-top:8px;height:36px;border-radius:10px;border:1px solid var(--line);background:var(--s1);color:var(--ink);padding:0 10px;font-size:13px;';
+    st.parentNode.insertBefore(micSel, st);
+  }
+  async function requestMicPermission(){
+    if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return true;
+    const deviceId = micSel.value || undefined;
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: deviceId ? { deviceId: { exact: deviceId } } : true
+    });
+    stream.getTracks().forEach(t => t.stop());
+    if(navigator.mediaDevices.enumerateDevices){
+      const devs = await navigator.mediaDevices.enumerateDevices();
+      const mics = devs.filter(d => d.kind === 'audioinput');
+      if(mics.length > 1){
+        const cur = micSel.value;
+        micSel.innerHTML = mics.map((d, i) => '<option value="' + d.deviceId + '">' + (d.label || ('Micro ' + (i + 1))) + '</option>').join('');
+        if(cur) micSel.value = cur;
+        micSel.hidden = false;
+      }
+    }
+    return true;
+  }
+  if(!SR){
+    btn.onclick = async () => {
+      try {
+        await requestMicPermission();
+        st.textContent = 'Đã cấp quyền Micro. Hãy chạm nút 🎤 trên bàn phím để nói tên bài.';
+      } catch(e) {
+        st.textContent = 'Không thể truy cập Micro. Vui lòng kiểm tra quyền trình duyệt.';
+      }
       input.focus();
     };
     return;
@@ -155,15 +204,29 @@ let searchMode='karaoke';document.querySelectorAll('.modebtn').forEach(b=>b.oncl
     }
   };
   rec.onerror = e => {
-    st.textContent = e.error === 'not-allowed'
-      ? 'Chưa được cấp quyền Micro trên trình duyệt.'
-      : 'Không nghe rõ, bạn thử lại nhé.';
+    if(e.error === 'not-allowed' || e.error === 'service-not-allowed'){
+      st.textContent = 'Hãy cho phép quyền Micro trong trình duyệt (hoặc bật HTTPS/flag trên HTTP LAN).';
+    } else {
+      st.textContent = 'Không nghe rõ, bạn thử lại nhé.';
+    }
   };
   rec.onend = () => {
     active = false;
     btn.classList.remove('listening');
   };
-  btn.onclick = () => active ? rec.stop() : rec.start();
+  btn.onclick = async () => {
+    if(active){ rec.stop(); return; }
+    try {
+      await requestMicPermission();
+      rec.start();
+    } catch(e) {
+      const isEdge = /Edg\//.test(navigator.userAgent);
+      st.textContent = 'Trình duyệt chặn Micro trên HTTP LAN. Laptop: mở ' +
+        (isEdge ? 'edge://flags' : 'chrome://flags') +
+        '/#unsafely-treat-insecure-origin-as-secure, điền ' + location.origin + ' → Enabled.';
+      input.focus();
+    }
+  };
 })();
 $('addLink').onclick=async()=>{try{await add($('link').value,$('title').value);$('link').value='';$('title').value=''}catch(e){message(e.message)}};
 function act(name,label,path,key,cls){const b=iconBtn(name,label,cls);b.onclick=async()=>{try{await api(path,{key});await refresh()}catch(e){message(e.message)}};return b}
@@ -175,4 +238,78 @@ async function poll(){if(polling||disconnected)return;polling=true;clearTimeout(
 $('disconnect').onclick=async()=>{disconnected=true;clearTimeout(pollTimer);$('gone').hidden=false;while(polling)await new Promise(r=>setTimeout(r,50));try{await api('/disconnect',{})}catch(e){}};
 $('reconnect').onclick=()=>{disconnected=false;fails=0;$('gone').hidden=true;poll()};
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll()});addEventListener('online',poll);addEventListener('pageshow',poll);addEventListener('focus',poll);poll();
+
+(()=>{
+  const isDesktop = () => window.innerWidth >= 900 && !/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+  if(!isDesktop()) return;
+  document.body.classList.add('is-desktop');
+
+  const wrap = document.createElement('section');
+  wrap.id = 'desktopPlayer';
+  wrap.className = 'dplayer show';
+  wrap.innerHTML =
+    '<div class="dplayer-bar">' +
+      '<span class="dplayer-tag">● Màn hình TV</span>' +
+      '<span class="dplayer-title" id="dpTitle">Karaoke KQC · Chưa có bài phát</span>' +
+      '<button type="button" class="dplayer-btn" id="dpMin">🗕 Thu nhỏ</button>' +
+      '<button type="button" class="dplayer-btn" id="dpMax">⛶ Phóng to</button>' +
+    '</div>' +
+    '<div class="dplayer-stage" id="dpStage">' +
+      '<div class="dplayer-idle"><b>KARAOKE KQC</b>Chọn bài hát bên dưới để phát đồng bộ trên TV và laptop</div>' +
+    '</div>';
+
+  const anchor = document.getElementById('pane-search');
+  if(anchor && anchor.parentNode) anchor.parentNode.insertBefore(wrap, anchor);
+
+  const stage = document.getElementById('dpStage');
+  const titleEl = document.getElementById('dpTitle');
+  const btnMin = document.getElementById('dpMin');
+  const btnMax = document.getElementById('dpMax');
+  let lastId = '';
+
+  btnMin.onclick = () => {
+    if(wrap.classList.contains('expanded')){
+      wrap.classList.remove('expanded');
+      btnMax.textContent = '⛶ Phóng to';
+      if(document.fullscreenElement) document.exitFullscreen().catch(()=>{});
+    }
+    const min = wrap.classList.toggle('minimized');
+    btnMin.textContent = min ? '🗖 Mở khung' : '🗕 Thu nhỏ';
+  };
+
+  btnMax.onclick = () => {
+    wrap.classList.remove('minimized');
+    btnMin.textContent = '🗕 Thu nhỏ';
+    const exp = wrap.classList.toggle('expanded');
+    btnMax.textContent = exp ? '🗗 Thoát toàn màn hình' : '⛶ Phóng to';
+    if(exp && wrap.requestFullscreen){
+      wrap.requestFullscreen().catch(()=>{});
+    } else if(!exp && document.fullscreenElement){
+      document.exitFullscreen().catch(()=>{});
+    }
+  };
+
+  document.addEventListener('keydown', e => {
+    if(e.key === 'Escape' && wrap.classList.contains('expanded')){
+      wrap.classList.remove('expanded');
+      btnMax.textContent = '⛶ Phóng to';
+    }
+  });
+
+  function syncDesktopPlayer(){
+    const cur = (typeof current !== 'undefined' && current) ? current : null;
+    const id = cur ? (cur.id || '') : '';
+    const title = cur ? (cur.title || 'Đang phát') : 'Karaoke KQC · Chưa có bài phát';
+    titleEl.textContent = title;
+    if(id === lastId) return;
+    lastId = id;
+    if(!id){
+      stage.innerHTML = '<div class="dplayer-idle"><b>KARAOKE KQC</b>Chọn bài hát bên dưới để phát đồng bộ trên TV và laptop</div>';
+      return;
+    }
+    stage.innerHTML = '<iframe src="https://www.youtube.com/embed/' + encodeURIComponent(id) +
+      '?autoplay=1&rel=0&modestbranding=1&vq=hd720" allow="autoplay; encrypted-media; fullscreen" allowfullscreen></iframe>';
+  }
+  setInterval(syncDesktopPlayer, 1000);
+})();
 </script></body></html>
