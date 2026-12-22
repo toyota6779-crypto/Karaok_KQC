@@ -1,18 +1,28 @@
 package vn.thanhnguyen.karaokekqc
 
 import android.annotation.SuppressLint
+import android.graphics.Bitmap
+import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.KeyEvent
 import android.view.View
+import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.qrcode.QRCodeWriter
+import java.io.ByteArrayInputStream
 import java.net.Inet4Address
 import java.net.NetworkInterface
 
@@ -20,6 +30,9 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
 
     private lateinit var playerWebView: WebView
     private lateinit var idleOverlay: LinearLayout
+    private lateinit var miniQrCard: LinearLayout
+    private lateinit var ivQrLarge: ImageView
+    private lateinit var ivQrMini: ImageView
     private lateinit var tvLanUrl: TextView
     private lateinit var tvQueueInfo: TextView
     private lateinit var tvToastOverlay: TextView
@@ -30,6 +43,40 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
     private val hideToastRunnable = Runnable { tvToastOverlay.visibility = View.GONE }
     private val port = 8080
 
+    private val blockedHosts = listOf(
+        "doubleclick.net",
+        "googlesyndication.com",
+        "googleadservices.com",
+        "google-analytics.com",
+        "googletagmanager.com",
+        "adservice.google.com",
+        "adservice.google.com.vn",
+        "static.doubleclick.net",
+        "pagead2.googlesyndication.com",
+        "tpc.googlesyndication.com",
+        "ads.youtube.com"
+    )
+
+    private val blockedPathKeywords = listOf(
+        "/pagead/",
+        "/api/stats/ads",
+        "/ptracking",
+        "/get_midroll_info",
+        "/youtubei/v1/log_event",
+        "ad_break",
+        "adformat="
+    )
+
+    private inner class KqcBridge {
+        @JavascriptInterface
+        fun onVideoEnded() {
+            mainHandler.post {
+                val next = state.nextSong()
+                if (next != null) onPlaySong(next) else onNext()
+            }
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -37,6 +84,9 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
 
         playerWebView = findViewById(R.id.playerWebView)
         idleOverlay = findViewById(R.id.idleOverlay)
+        miniQrCard = findViewById(R.id.miniQrCard)
+        ivQrLarge = findViewById(R.id.ivQrLarge)
+        ivQrMini = findViewById(R.id.ivQrMini)
         tvLanUrl = findViewById(R.id.tvLanUrl)
         tvQueueInfo = findViewById(R.id.tvQueueInfo)
         tvToastOverlay = findViewById(R.id.tvToastOverlay)
@@ -46,17 +96,94 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
             domStorageEnabled = true
             mediaPlaybackRequiresUserGesture = false
             mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-            userAgentString = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36"
+            userAgentString = "Mozilla/5.0 (Linux; Android 13; TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
         }
+        playerWebView.addJavascriptInterface(KqcBridge(), "KqcBridge")
         playerWebView.webChromeClient = WebChromeClient()
-        playerWebView.webViewClient = WebViewClient()
+        playerWebView.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                return false
+            }
+
+            override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                val uri = request?.url ?: return null
+                val host = (uri.host ?: "").lowercase()
+                val full = uri.toString().lowercase()
+                val isBlocked = blockedHosts.any { host == it || host.endsWith(".$it") } ||
+                    blockedPathKeywords.any { full.contains(it) }
+                return if (isBlocked) {
+                    WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                } else {
+                    super.shouldInterceptRequest(view, request)
+                }
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                if (url != null && url.contains("youtube.com/watch")) {
+                    injectFullscreenPlayerJs()
+                }
+            }
+        }
 
         val ip = getLocalIpAddress()
-        tvLanUrl.text = "http://$ip:$port"
+        val lanUrl = "http://$ip:$port"
+        tvLanUrl.text = lanUrl
+        val qrBitmap = generateQrBitmap(lanUrl, 512)
+        if (qrBitmap != null) {
+            ivQrLarge.setImageBitmap(qrBitmap)
+            ivQrMini.setImageBitmap(qrBitmap)
+        }
 
         lanServer = LanHttpServer(this, port, state, this)
         lanServer.start()
         updateQueueUi()
+    }
+
+    private fun injectFullscreenPlayerJs() {
+        val js = """
+            (function(){
+              if (window.__kqcTimer) clearInterval(window.__kqcTimer);
+              var style = document.getElementById('kqc-fs-style');
+              if (!style) {
+                style = document.createElement('style');
+                style.id = 'kqc-fs-style';
+                style.textContent = [
+                  'html,body{background:#000!important;overflow:hidden!important;margin:0!important;padding:0!important;}',
+                  'video{position:fixed!important;top:0!important;left:0!important;width:100vw!important;height:100vh!important;object-fit:contain!important;background:#000!important;z-index:2147483647!important;}',
+                  '.ytp-ad-overlay-container,.ytp-ad-module,.ad-container,.video-ads,ytm-promoted-sparkles-web-renderer,ytm-companion-ad-renderer,ytm-promoted-video-renderer,ytd-ad-slot-renderer,.ytp-ad-player-overlay{display:none!important;opacity:0!important;pointer-events:none!important;}'
+                ].join('');
+                document.head.appendChild(style);
+              }
+              window.__kqcTimer = setInterval(function(){
+                var adShowing = document.querySelector('.ad-showing, .ad-interrupting');
+                var skip = document.querySelector('.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button, .ytp-ad-overlay-close-button');
+                if (skip) skip.click();
+                var v = document.querySelector('video');
+                if (v) {
+                  if (adShowing) {
+                    v.muted = true;
+                    if (isFinite(v.duration) && v.duration > 0 && v.currentTime < v.duration - 0.3) {
+                      v.currentTime = v.duration;
+                    }
+                    v.play().catch(function(){});
+                    return;
+                  }
+                  v.muted = false;
+                  if (v.paused && !window.__kqcUserPaused) {
+                    v.play().catch(function(){});
+                  }
+                  if (!v.__kqcBound) {
+                    v.__kqcBound = true;
+                    v.addEventListener('ended', function(){
+                      if (window.KqcBridge) window.KqcBridge.onVideoEnded();
+                    });
+                  }
+                }
+              }, 350);
+            })();
+        """.trimIndent()
+        playerWebView.evaluateJavascript(js, null)
     }
 
     override fun onDestroy() {
@@ -85,16 +212,10 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
         mainHandler.post {
             idleOverlay.visibility = View.GONE
             playerWebView.visibility = View.VISIBLE
-            val embedHtml = """
-                <!DOCTYPE html>
-                <html><head><meta name="viewport" content="width=device-width,initial-scale=1">
-                <style>html,body,iframe{margin:0;padding:0;width:100%;height:100%;background:#000;border:0;overflow:hidden}</style>
-                </head><body>
-                <iframe id="yt" src="https://www.youtube.com/embed/${song.id}?autoplay=1&rel=0&modestbranding=1&enablejsapi=1"
-                    allow="autoplay; encrypted-media; fullscreen" allowfullscreen></iframe>
-                </body></html>
-            """.trimIndent()
-            playerWebView.loadDataWithBaseURL("https://www.youtube.com", embedHtml, "text/html", "utf-8", null)
+            miniQrCard.visibility = View.VISIBLE
+            miniQrCard.bringToFront()
+            playerWebView.evaluateJavascript("window.__kqcUserPaused = false;", null)
+            playerWebView.loadUrl("https://m.youtube.com/watch?v=${song.id}")
             showBanner("Đang phát: ${song.title}")
             updateQueueUi()
         }
@@ -102,9 +223,10 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
 
     override fun onPauseToggle() {
         mainHandler.post {
-            val cmd = if (state.paused) "pauseVideo" else "playVideo"
+            val pausedFlag = if (state.paused) "true" else "false"
+            val action = if (state.paused) "v.pause();" else "v.play().catch(function(){});"
             playerWebView.evaluateJavascript(
-                "var f=document.getElementById('yt');if(f)f.contentWindow.postMessage('{\"event\":\"command\",\"func\":\"$cmd\",\"args\":\"\"}','*');",
+                "(function(){window.__kqcUserPaused=$pausedFlag;var v=document.querySelector('video');if(v){$action}})();",
                 null
             )
             showBanner(if (state.paused) "Đã tạm dừng" else "Tiếp tục phát")
@@ -116,6 +238,7 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
             if (state.current == null) {
                 playerWebView.loadUrl("about:blank")
                 playerWebView.visibility = View.GONE
+                miniQrCard.visibility = View.GONE
                 idleOverlay.visibility = View.VISIBLE
                 showBanner("Đã hết bài trong hàng chờ")
             }
@@ -126,7 +249,7 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
     override fun onSeek(posSec: Int) {
         mainHandler.post {
             playerWebView.evaluateJavascript(
-                "var f=document.getElementById('yt');if(f)f.contentWindow.postMessage('{\"event\":\"command\",\"func\":\"seekTo\",\"args\":[$posSec,true]}','*');",
+                "(function(){var v=document.querySelector('video');if(v){v.currentTime=$posSec;}})();",
                 null
             )
         }
@@ -161,8 +284,29 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
     private fun showBanner(text: String) {
         tvToastOverlay.text = text
         tvToastOverlay.visibility = View.VISIBLE
+        tvToastOverlay.bringToFront()
         mainHandler.removeCallbacks(hideToastRunnable)
         mainHandler.postDelayed(hideToastRunnable, 3000)
+    }
+
+    private fun generateQrBitmap(content: String, size: Int): Bitmap? {
+        return try {
+            val hints = mapOf(
+                EncodeHintType.MARGIN to 1,
+                EncodeHintType.CHARACTER_SET to "UTF-8"
+            )
+            val bitMatrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, size, size, hints)
+            val pixels = IntArray(size * size)
+            for (y in 0 until size) {
+                val offset = y * size
+                for (x in 0 until size) {
+                    pixels[offset + x] = if (bitMatrix[x, y]) Color.BLACK else Color.WHITE
+                }
+            }
+            Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888)
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun getLocalIpAddress(): String {
