@@ -153,7 +153,12 @@ class LanHttpServer(
                         sendJson(out, JSONObject().put("ok", true))
                     }
                     "/seek" -> {
-                        val pos = parseJson(bodyStr).optInt("pos", 0)
+                        val json = parseJson(bodyStr)
+                        val pos = if (json.has("ms")) {
+                            (json.optLong("ms", 0L) / 1000L).toInt().coerceAtLeast(0)
+                        } else {
+                            json.optInt("pos", 0).coerceAtLeast(0)
+                        }
                         state.posSec = pos
                         listener.onSeek(pos)
                         sendJson(out, JSONObject().put("ok", true))

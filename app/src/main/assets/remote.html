@@ -141,7 +141,7 @@ function showScore(s){$('score').hidden=false;$('scorePts').textContent=s.points
 let tl={pos:0,dur:0,at:0,paused:true};
 function clock(ms){const t=Math.max(0,Math.round(ms/1000));return Math.floor(t/60)+':'+String(t%60).padStart(2,'0')}
 let drag=null,seekHold=0;
-function drawTimeline(){const ok=!!(tl.dur&&current),pos=drag!==null?drag*tl.dur:Math.min(tl.dur||Infinity,tl.pos+(tl.paused?0:Date.now()-tl.at)),pct=ok?(pos/tl.dur*100).toFixed(2)+'%':'0';$('elapsed').textContent=current?clock(pos):'0:00';$('remain').textContent=ok?'−'+clock(tl.dur-pos):'--:--';$('fill').style.width=pct;$('knob').style.left=pct;$('seek').classList.toggle('off',!ok);$('seek').setAttribute('aria-valuetext',clock(pos))}
+function drawTimeline(){const ok=!!(tl.dur>1000&&current),pos=drag!==null?drag*tl.dur:Math.min(ok?tl.dur:Infinity,Math.max(0,tl.pos+(tl.paused?0:Date.now()-tl.at))),pct=ok?Math.max(0,Math.min(100,(pos/tl.dur*100))).toFixed(2)+'%':'0%';$('elapsed').textContent=current?fmt(pos):'0:00';$('remain').textContent=ok?'-'+fmt(Math.max(0,tl.dur-pos)):'--:--';$('fill').style.width=pct;$('knob').style.left=pct;$('seek').classList.toggle('off',!ok);$('seek').setAttribute('aria-disabled',!ok);$('seek').setAttribute('aria-valuenow',ok?Math.round(pos/1000):0);$('seek').setAttribute('aria-valuemax',ok?Math.round(tl.dur/1000):0)}
 function frac(e){const b=$('seek').querySelector('.bar').getBoundingClientRect();return Math.max(0,Math.min(1,(e.clientX-b.left)/b.width))}
 function seekTo(ms){ms=Math.max(0,Math.min(tl.dur-1000,ms));tl.pos=ms;tl.at=Date.now();seekHold=Date.now()+1500;drawTimeline();api('/seek',{ms:Math.round(ms)}).catch(e=>message(e.message))}
 $('seek').addEventListener('pointerdown',e=>{if(!tl.dur)return;e.preventDefault();try{$('seek').setPointerCapture(e.pointerId)}catch(_){}$('seek').classList.add('drag');drag=frac(e);drawTimeline()});
@@ -326,15 +326,19 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll()});a
     const cur = (typeof current !== 'undefined' && current) ? current : null;
     const id = cur ? (cur.id || '') : '';
     const title = cur ? (cur.title || 'Đang phát') : 'Karaoke KQC · Chưa có bài phát';
-    titleEl.textContent = title;
+    if(titleEl.textContent !== title) titleEl.textContent = title;
     if(id === lastId) return;
     lastId = id;
     if(!id){
       stage.innerHTML = '<div class="dplayer-idle"><b>KARAOKE KQC</b>Chọn bài hát bên dưới để phát đồng bộ trên TV và laptop</div>';
       return;
     }
-    stage.innerHTML = '<iframe src="https://www.youtube.com/embed/' + encodeURIComponent(id) +
-      '?autoplay=1&rel=0&modestbranding=1&vq=hd720" allow="autoplay; encrypted-media; fullscreen" allowfullscreen></iframe>';
+    const existing = stage.querySelector('iframe');
+    const targetSrc = 'https://www.youtube.com/embed/' + encodeURIComponent(id) +
+      '?autoplay=1&rel=0&modestbranding=1&playsinline=1&vq=hd720';
+    if(existing && existing.getAttribute('data-vid') === id) return;
+    stage.innerHTML = '<iframe data-vid="' + id + '" src="' + targetSrc +
+      '" allow="autoplay; encrypted-media; fullscreen" allowfullscreen></iframe>';
   }
   setInterval(syncDesktopPlayer, 1000);
 })();

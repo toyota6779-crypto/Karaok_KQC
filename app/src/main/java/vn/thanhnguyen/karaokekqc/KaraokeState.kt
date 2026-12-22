@@ -95,8 +95,8 @@ class KaraokeState {
             put("current", current?.toJson() ?: JSONObject.NULL)
             put("waiting", arr)
             put("paused", paused)
-            put("pos", posSec)
-            put("dur", durSec)
+            put("pos", posSec * 1000L)
+            put("dur", durSec * 1000L)
             put("tone", tone)
             put("scoring", scoring)
         }

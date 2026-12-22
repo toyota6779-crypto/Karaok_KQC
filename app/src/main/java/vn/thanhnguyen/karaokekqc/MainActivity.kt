@@ -47,15 +47,11 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
     private val hideToastRunnable = Runnable { tvToastOverlay.visibility = View.GONE }
     private val port = 8080
 
-    private var lastKnownSec: Int = 0
-    private var errorRetryCount: Int = 0
-    private var lastErrorReloadAt: Long = 0L
     private val emptyPosterBitmap: Bitmap by lazy {
         Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLACK) }
     }
 
-    // Block only third-party ad networks — DO NOT tamper with YouTube's core
-    // player/ad_break/stats/imasdk endpoints so YouTube never drops the stream at ~52s.
+    // Only pure third-party ad networks — never interfere with YouTube's internal endpoints
     private val blockedHosts = listOf(
         "doubleclick.net",
         "googlesyndication.com",
@@ -87,28 +83,8 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
 
         @JavascriptInterface
         fun onProgress(sec: Int, dur: Int) {
-            if (sec >= 0) {
-                lastKnownSec = sec
-                state.posSec = sec
-            }
-            if (dur > 0) {
-                state.durSec = dur
-            }
-        }
-
-        @JavascriptInterface
-        fun onPlayerError(secFromJs: Int) {
-            mainHandler.post {
-                val song = state.current ?: return@post
-                val now = System.currentTimeMillis()
-                if (now - lastErrorReloadAt < 15_000L) return@post
-                if (errorRetryCount >= 2) return@post
-                lastErrorReloadAt = now
-                errorRetryCount++
-                val resumeSec = if (secFromJs > lastKnownSec) secFromJs else lastKnownSec
-                val timeParam = if (resumeSec > 3) "&t=${resumeSec}s" else ""
-                playerWebView.loadUrl("https://www.youtube.com/watch?v=${song.id}${timeParam}&vq=hd720")
-            }
+            if (sec >= 0) state.posSec = sec
+            if (dur > 0) state.durSec = dur
         }
     }
 
@@ -136,7 +112,7 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
             mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
             loadWithOverviewMode = true
             useWideViewPort = true
-            userAgentString = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+            userAgentString = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
         }
 
         val cookieManager = CookieManager.getInstance()
@@ -147,7 +123,7 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
         playerWebView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         playerWebView.addJavascriptInterface(KqcBridge(), "KqcBridge")
 
-        // Eliminate Android WebView's giant white/black default video play poster
+        // Remove Android WebView's giant white/black default video play poster
         playerWebView.webChromeClient = object : WebChromeClient() {
             override fun getDefaultVideoPoster(): Bitmap {
                 return emptyPosterBitmap
@@ -217,8 +193,6 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
     private fun injectCleanHdPlayerJs() {
         val js = """
             (function(){
-              // Clean fullscreen CSS & hide YouTube chrome/overlays (no JSON.parse/fetch patching
-              // so YouTube's ~52-second playback integrity check never fails or reloads mid-song)
               var cssText = [
                 'html,body{background:#000!important;overflow:hidden!important;margin:0!important;padding:0!important;width:100vw!important;height:100vh!important;}',
                 'ytd-masthead,#masthead-container,#masthead,#masthead-ad,#guide,#guide-button,yt-icon-button#guide-button,ytd-mini-guide-renderer,#secondary,#below,#comments,#player-ads,ytd-ad-slot-renderer,ytd-in-feed-ad-layout-renderer,ytd-display-ad-renderer,ytd-banner-promo-renderer,ytd-promoted-sparkles-web-renderer,ytm-mobile-topbar-renderer,header,.mobile-topbar-header,.player-controls-top,.player-controls-bottom,ytm-pivot-bar-renderer,ytm-watch-next-secondary-results-renderer,ytm-slim-video-metadata-section-renderer,.ytp-chrome-top,.ytp-chrome-top-buttons,.ytp-chrome-bottom,.ytp-gradient-top,.ytp-gradient-bottom,.ytp-progress-bar-container,.ytp-left-controls,.ytp-right-controls,.ytp-title,.ytp-watermark,.ytp-paid-content-overlay,.ytp-ce-element,.ytp-cards-teaser,.ytp-large-play-button,.ytp-bezel,.ytp-spinner,.ytp-cued-thumbnail-overlay,.ytp-cued-thumbnail-overlay-image,.ytp-player-content,.ytp-iv-video-content,.ytp-suggested-action,.caption-window,.ytp-caption-window-container,.ytp-ad-overlay-container,.ytp-ad-module,.ad-container,.video-ads,ytm-promoted-sparkles-web-renderer,ytm-companion-ad-renderer,ytm-promoted-video-renderer,.ytp-ad-player-overlay,.ytp-ad-player-overlay-layout,.ytp-ad-action-interstitial,.ytm-unmute-button,.unmute-btn{display:none!important;visibility:hidden!important;opacity:0!important;pointer-events:none!important;}',
@@ -268,14 +242,17 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
                 return false;
               }
 
+              // Gentle single-shot ad skip (never spams 16x/currentTime every tick so TV decoder stays healthy)
               function handleActiveAd() {
                 clickSkipAds();
                 var v = document.querySelector('video');
                 if (!v) return;
-                v.muted = true;
-                try { v.playbackRate = 16.0; } catch (e) {}
-                try { if (isFinite(v.duration) && v.duration > 0.5 && v.currentTime < v.duration - 0.15) v.currentTime = v.duration - 0.1; } catch (e) {}
-                v.play().catch(function(){});
+                if (!v.muted) v.muted = true;
+                if (!window.__kqcAdJumped && isFinite(v.duration) && v.duration > 1 && v.currentTime < v.duration - 0.5) {
+                  window.__kqcAdJumped = true;
+                  try { v.currentTime = v.duration - 0.25; } catch (e) {}
+                }
+                if (v.paused) v.play().catch(function(){});
               }
 
               function clickContinueWatching() {
@@ -295,26 +272,11 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
                 return false;
               }
 
-              // ONLY trigger reload if the error overlay is ACTUALLY visible AND the video is truly stopped
-              function recoverIfPlayerError() {
-                var v = document.querySelector('video');
-                if (v && !v.paused && v.readyState >= 2 && v.currentTime > 0) {
-                  window.__kqcErrTicks = 0;
-                  return;
-                }
-                var err = document.querySelector('.ytp-error, ytm-player-error-message-renderer');
-                if (!err) { window.__kqcErrTicks = 0; return; }
-                var rect = err.getBoundingClientRect ? err.getBoundingClientRect() : null;
-                var visible = err.offsetParent !== null && rect && rect.height > 40 && rect.width > 80;
-                if (!visible) { window.__kqcErrTicks = 0; return; }
-                var errText = (err.innerText || err.textContent || '').toLowerCase();
-                if (errText.indexOf('đã xảy ra lỗi') !== -1 || errText.indexOf('an error occurred') !== -1) {
-                  window.__kqcErrTicks = (window.__kqcErrTicks || 0) + 1;
-                  // Wait ~2s (4 ticks) to make sure it isn't a transient blink before reloading
-                  if (window.__kqcErrTicks >= 4 && window.KqcBridge && typeof window.KqcBridge.onPlayerError === 'function') {
-                    window.__kqcErrTicks = 0;
-                    window.KqcBridge.onPlayerError(Math.floor(window.__kqcLastGoodSec || 0));
-                  }
+              // In-place resume only — NEVER reloads the entire WebView page mid-song!
+              function tryInPlacePlay() {
+                var p = document.getElementById('movie_player');
+                if (p && typeof p.playVideo === 'function') {
+                  try { p.playVideo(); } catch (e) {}
                 }
               }
 
@@ -324,7 +286,6 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
                 ensureFullscreenStyle();
                 clickContinueWatching();
                 clickSkipAds();
-                recoverIfPlayerError();
 
                 var cc = document.querySelector('.ytp-subtitles-button[aria-pressed="true"]');
                 if (cc) cc.click();
@@ -343,23 +304,27 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
 
                 var v = document.querySelector('video');
                 if (v) {
-                  if (document.querySelector('.ad-showing, .ad-interrupting')) {
+                  var adShowing = document.querySelector('.ad-showing, .ad-interrupting');
+                  if (adShowing) {
                     handleActiveAd();
                     return;
                   }
+                  window.__kqcAdJumped = false;
                   if (v.playbackRate !== 1.0) { try { v.playbackRate = 1.0; } catch (e) {} }
-                  if (v.currentTime > 1) {
+                  if (v.currentTime > 0.5) {
                     var curSec = Math.floor(v.currentTime);
                     var durSec = (isFinite(v.duration) && v.duration > 0) ? Math.floor(v.duration) : 0;
-                    window.__kqcLastGoodSec = curSec;
-                    if (window.KqcBridge && (!window.__kqcLastSentSec || curSec !== window.__kqcLastSentSec)) {
+                    if (window.KqcBridge && (window.__kqcLastSentSec !== curSec || window.__kqcLastSentDur !== durSec)) {
                       window.__kqcLastSentSec = curSec;
+                      window.__kqcLastSentDur = durSec;
                       window.KqcBridge.onProgress(curSec, durSec);
                     }
                   }
                   if (v.muted) v.muted = false;
                   if (v.volume !== 1.0) v.volume = 1.0;
-                  if (v.paused && !window.__kqcUserPaused) v.play().catch(function(){});
+                  if (v.paused && !window.__kqcUserPaused) {
+                    v.play().catch(function(){ tryInPlacePlay(); });
+                  }
                   if (!v.__kqcBound) {
                     v.__kqcBound = true;
                     v.addEventListener('ended', function(){
@@ -369,7 +334,7 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
                     });
                   }
                 }
-              }, 500);
+              }, 600);
             })();
         """.trimIndent()
         playerWebView.evaluateJavascript(js, null)
@@ -399,9 +364,6 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
 
     override fun onPlaySong(song: SongItem) {
         mainHandler.post {
-            lastKnownSec = 0
-            errorRetryCount = 0
-            lastErrorReloadAt = 0L
             state.posSec = 0
             state.durSec = 0
             state.paused = false
@@ -411,7 +373,7 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
             miniQrCard.visibility = View.VISIBLE
             miniQrCard.bringToFront()
             playerWebView.evaluateJavascript(
-                "window.__kqcUserPaused = false; window.__kqcHdSet = false; window.__kqcLastGoodSec = 0; window.__kqcLastSentSec = 0; window.__kqcErrTicks = 0;",
+                "window.__kqcUserPaused = false; window.__kqcHdSet = false; window.__kqcAdJumped = false; window.__kqcLastSentSec = -1; window.__kqcLastSentDur = -1;",
                 null
             )
             playerWebView.loadUrl("https://www.youtube.com/watch?v=${song.id}&vq=hd720")
@@ -435,8 +397,6 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
     override fun onNext() {
         mainHandler.post {
             if (state.current == null) {
-                lastKnownSec = 0
-                errorRetryCount = 0
                 playerWebView.loadUrl("about:blank")
                 playerWebView.visibility = View.GONE
                 miniQrCard.visibility = View.GONE
@@ -449,10 +409,9 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
 
     override fun onSeek(posSec: Int) {
         mainHandler.post {
-            lastKnownSec = posSec
             state.posSec = posSec
             playerWebView.evaluateJavascript(
-                "(function(){var v=document.querySelector('video');if(v){v.currentTime=$posSec;window.__kqcLastGoodSec=$posSec;}})();",
+                "(function(){var v=document.querySelector('video');if(v){v.currentTime=$posSec;}})();",
                 null
             )
         }
