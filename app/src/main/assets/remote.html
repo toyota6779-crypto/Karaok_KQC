@@ -322,23 +322,37 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll()});a
     }
   });
 
+  let lastPaused = null;
+  function sendIframeCmd(fn, args){
+    const ifr = stage.querySelector('iframe');
+    if(!ifr || !ifr.contentWindow) return;
+    try { ifr.contentWindow.postMessage(JSON.stringify({event:'command', func:fn, args:args||[]}), '*'); } catch(_){}
+  }
   function syncDesktopPlayer(){
     const cur = (typeof current !== 'undefined' && current) ? current : null;
     const id = cur ? (cur.id || '') : '';
     const title = cur ? (cur.title || 'Đang phát') : 'Karaoke KQC · Chưa có bài phát';
     if(titleEl.textContent !== title) titleEl.textContent = title;
-    if(id === lastId) return;
-    lastId = id;
-    if(!id){
-      stage.innerHTML = '<div class="dplayer-idle"><b>KARAOKE KQC</b>Chọn bài hát bên dưới để phát đồng bộ trên TV và laptop</div>';
+    const tvSec = (typeof tl !== 'undefined' && tl.pos > 0) ? Math.floor(tl.pos / 1000) : 0;
+    const tvPaused = (typeof tl !== 'undefined') ? !!tl.paused : false;
+    if(id !== lastId){
+      lastId = id;
+      lastPaused = tvPaused;
+      if(!id){
+        stage.innerHTML = '<div class="dplayer-idle"><b>KARAOKE KQC</b>Chọn bài hát bên dưới để phát đồng bộ trên TV và laptop</div>';
+        return;
+      }
+      const startParam = tvSec > 2 ? '&start=' + tvSec : '';
+      const targetSrc = 'https://www.youtube-nocookie.com/embed/' + encodeURIComponent(id) +
+        '?enablejsapi=1&autoplay=1&rel=0&modestbranding=1&playsinline=1&iv_load_policy=3&cc_load_policy=0&vq=hd720' + startParam;
+      stage.innerHTML = '<iframe data-vid="' + id + '" src="' + targetSrc +
+        '" allow="autoplay; encrypted-media; fullscreen" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>';
       return;
     }
-    const existing = stage.querySelector('iframe');
-    const targetSrc = 'https://www.youtube.com/embed/' + encodeURIComponent(id) +
-      '?autoplay=1&rel=0&modestbranding=1&playsinline=1&vq=hd720';
-    if(existing && existing.getAttribute('data-vid') === id) return;
-    stage.innerHTML = '<iframe data-vid="' + id + '" src="' + targetSrc +
-      '" allow="autoplay; encrypted-media; fullscreen" allowfullscreen></iframe>';
+    if(id && lastPaused !== tvPaused){
+      lastPaused = tvPaused;
+      sendIframeCmd(tvPaused ? 'pauseVideo' : 'playVideo', []);
+    }
   }
   setInterval(syncDesktopPlayer, 1000);
 })();

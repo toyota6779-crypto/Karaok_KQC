@@ -47,11 +47,14 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
     private val hideToastRunnable = Runnable { tvToastOverlay.visibility = View.GONE }
     private val port = 8080
 
+    private var usingEmbedPlayer = true
+    private var currentSong: SongItem? = null
+
     private val emptyPosterBitmap: Bitmap by lazy {
         Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLACK) }
     }
 
-    // Only pure third-party ad networks — never interfere with YouTube's internal endpoints
+    // Pure external ad networks only (safe for YouTube playback)
     private val blockedHosts = listOf(
         "doubleclick.net",
         "googlesyndication.com",
@@ -85,6 +88,19 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
         fun onProgress(sec: Int, dur: Int) {
             if (sec >= 0) state.posSec = sec
             if (dur > 0) state.durSec = dur
+        }
+
+        @JavascriptInterface
+        fun onEmbedBlocked(errorCode: Int) {
+            mainHandler.post {
+                val song = currentSong ?: return@post
+                if (!usingEmbedPlayer) return@post
+                // Only fall back to watch page if owner explicitly disabled embedding (101/150/152)
+                if (errorCode == 101 || errorCode == 150 || errorCode == 152 || errorCode == 153) {
+                    usingEmbedPlayer = false
+                    loadWatchFallback(song)
+                }
+            }
         }
     }
 
@@ -123,7 +139,6 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
         playerWebView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         playerWebView.addJavascriptInterface(KqcBridge(), "KqcBridge")
 
-        // Remove Android WebView's giant white/black default video play poster
         playerWebView.webChromeClient = object : WebChromeClient() {
             override fun getDefaultVideoPoster(): Bitmap {
                 return emptyPosterBitmap
@@ -150,17 +165,16 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 super.onPageStarted(view, url, favicon)
-                if (url != null && url.contains("youtube.com/watch")) injectCleanHdPlayerJs()
-            }
-
-            override fun onPageCommitVisible(view: WebView?, url: String?) {
-                super.onPageCommitVisible(view, url)
-                if (url != null && url.contains("youtube.com/watch")) injectCleanHdPlayerJs()
+                if (!usingEmbedPlayer && url != null && url.contains("youtube.com/watch")) {
+                    injectCleanWatchFallbackJs()
+                }
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
-                if (url != null && url.contains("youtube.com/watch")) injectCleanHdPlayerJs()
+                if (!usingEmbedPlayer && url != null && url.contains("youtube.com/watch")) {
+                    injectCleanWatchFallbackJs()
+                }
             }
         }
 
@@ -190,147 +204,132 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
         if (hasFocus) enableImmersiveFullscreen()
     }
 
-    private fun injectCleanHdPlayerJs() {
+    /**
+     * Primary TV engine: matches the laptop's clean youtube-nocookie.com/embed player
+     * with a valid origin + Referer so YouTube does not return Error 152-4.
+     */
+    private fun loadCleanEmbedPlayer(song: SongItem) {
+        val safeId = song.id.replace(Regex("[^a-zA-Z0-9_-]"), "")
+        val html = """
+            <!doctype html>
+            <html>
+            <head>
+              <meta charset="utf-8">
+              <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+              <meta name="referrer" content="strict-origin-when-cross-origin">
+              <style>
+                html,body{margin:0;padding:0;width:100vw;height:100vh;overflow:hidden;background:#000;}
+                #player{position:fixed;inset:0;width:100vw;height:100vh;border:0;background:#000;}
+              </style>
+            </head>
+            <body>
+              <div id="player"></div>
+              <script src="https://www.youtube.com/iframe_api"></script>
+              <script>
+                var kqcPlayer = null;
+                var kqcTimer = null;
+                function onYouTubeIframeAPIReady() {
+                  kqcPlayer = new YT.Player('player', {
+                    width: '100%',
+                    height: '100%',
+                    videoId: '$safeId',
+                    host: 'https://www.youtube-nocookie.com',
+                    playerVars: {
+                      autoplay: 1,
+                      controls: 0,
+                      disablekb: 1,
+                      fs: 0,
+                      iv_load_policy: 3,
+                      modestbranding: 1,
+                      playsinline: 1,
+                      rel: 0,
+                      cc_load_policy: 0,
+                      origin: 'https://www.youtube.com'
+                    },
+                    events: {
+                      onReady: function(e) {
+                        try {
+                          e.target.unMute();
+                          e.target.setVolume(100);
+                          e.target.playVideo();
+                        } catch (_) {}
+                        if (kqcTimer) clearInterval(kqcTimer);
+                        kqcTimer = setInterval(function() {
+                          if (!kqcPlayer || typeof kqcPlayer.getCurrentTime !== 'function') return;
+                          try {
+                            var cur = Math.floor(kqcPlayer.getCurrentTime() || 0);
+                            var dur = Math.floor(kqcPlayer.getDuration() || 0);
+                            if (window.KqcBridge) window.KqcBridge.onProgress(cur, dur);
+                          } catch (_) {}
+                        }, 1000);
+                      },
+                      onStateChange: function(e) {
+                        if (e.data === 0 && window.KqcBridge) {
+                          window.KqcBridge.onVideoEnded();
+                        }
+                      },
+                      onError: function(e) {
+                        var code = e && typeof e.data === 'number' ? e.data : 0;
+                        if (window.KqcBridge) window.KqcBridge.onEmbedBlocked(code);
+                      }
+                    }
+                  });
+                }
+                window.__kqcPause = function(p) {
+                  try { if (kqcPlayer) { if (p) kqcPlayer.pauseVideo(); else kqcPlayer.playVideo(); } } catch (_) {}
+                };
+                window.__kqcSeek = function(sec) {
+                  try { if (kqcPlayer) kqcPlayer.seekTo(sec, true); } catch (_) {}
+                };
+              </script>
+            </body>
+            </html>
+        """.trimIndent()
+        playerWebView.loadDataWithBaseURL("https://www.youtube.com/", html, "text/html", "utf-8", null)
+    }
+
+    private fun loadWatchFallback(song: SongItem) {
+        playerWebView.loadUrl("https://www.youtube.com/watch?v=${song.id}&vq=hd720")
+    }
+
+    private fun injectCleanWatchFallbackJs() {
         val js = """
             (function(){
               var cssText = [
                 'html,body{background:#000!important;overflow:hidden!important;margin:0!important;padding:0!important;width:100vw!important;height:100vh!important;}',
-                'ytd-masthead,#masthead-container,#masthead,#masthead-ad,#guide,#guide-button,yt-icon-button#guide-button,ytd-mini-guide-renderer,#secondary,#below,#comments,#player-ads,ytd-ad-slot-renderer,ytd-in-feed-ad-layout-renderer,ytd-display-ad-renderer,ytd-banner-promo-renderer,ytd-promoted-sparkles-web-renderer,ytm-mobile-topbar-renderer,header,.mobile-topbar-header,.player-controls-top,.player-controls-bottom,ytm-pivot-bar-renderer,ytm-watch-next-secondary-results-renderer,ytm-slim-video-metadata-section-renderer,.ytp-chrome-top,.ytp-chrome-top-buttons,.ytp-chrome-bottom,.ytp-gradient-top,.ytp-gradient-bottom,.ytp-progress-bar-container,.ytp-left-controls,.ytp-right-controls,.ytp-title,.ytp-watermark,.ytp-paid-content-overlay,.ytp-ce-element,.ytp-cards-teaser,.ytp-large-play-button,.ytp-bezel,.ytp-spinner,.ytp-cued-thumbnail-overlay,.ytp-cued-thumbnail-overlay-image,.ytp-player-content,.ytp-iv-video-content,.ytp-suggested-action,.caption-window,.ytp-caption-window-container,.ytp-ad-overlay-container,.ytp-ad-module,.ad-container,.video-ads,ytm-promoted-sparkles-web-renderer,ytm-companion-ad-renderer,ytm-promoted-video-renderer,.ytp-ad-player-overlay,.ytp-ad-player-overlay-layout,.ytp-ad-action-interstitial,.ytm-unmute-button,.unmute-btn{display:none!important;visibility:hidden!important;opacity:0!important;pointer-events:none!important;}',
-                '#player,.html5-video-player,.html5-video-container{position:fixed!important;inset:0!important;top:0!important;left:0!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;margin:0!important;padding:0!important;background:#000!important;transform:none!important;z-index:2147483640!important;}',
-                'video{position:fixed!important;inset:0!important;top:0!important;left:0!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;object-fit:contain!important;background:#000!important;transform:none!important;z-index:2147483647!important;}',
-                'video::-webkit-media-controls,video::-webkit-media-controls-enclosure,video::-webkit-media-controls-overlay-play-button,video::-webkit-media-controls-start-playback-button{display:none!important;-webkit-appearance:none!important;opacity:0!important;}'
+                'ytd-masthead,#masthead-container,#masthead,#masthead-ad,#guide,#guide-button,ytd-mini-guide-renderer,#secondary,#below,#comments,#player-ads,ytd-ad-slot-renderer,.ytp-chrome-top,.ytp-chrome-bottom,.ytp-gradient-top,.ytp-gradient-bottom,.ytp-watermark,.ytp-paid-content-overlay,.ytp-ce-element,.ytp-cards-teaser,.ytp-large-play-button,.ytp-bezel,.ytp-spinner,.ytp-cued-thumbnail-overlay,.caption-window,.ytp-caption-window-container,.ytp-ad-overlay-container{display:none!important;visibility:hidden!important;opacity:0!important;pointer-events:none!important;}',
+                '#player,.html5-video-player,.html5-video-container,video{position:fixed!important;inset:0!important;top:0!important;left:0!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;object-fit:contain!important;background:#000!important;transform:none!important;z-index:2147483640!important;}'
               ].join('');
-
-              function ensureFullscreenStyle() {
-                var head = document.head || document.documentElement;
-                if (!head) return;
-                var style = document.getElementById('kqc-fs-style');
-                if (!style) {
-                  style = document.createElement('style');
-                  style.id = 'kqc-fs-style';
-                  style.textContent = cssText;
-                  head.appendChild(style);
-                }
-                var v = document.querySelector('video');
-                if (v && v.style.position !== 'fixed') {
-                  v.setAttribute('poster', 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7');
-                  v.style.position = 'fixed';
-                  v.style.top = '0';
-                  v.style.left = '0';
-                  v.style.width = '100vw';
-                  v.style.height = '100vh';
-                  v.style.objectFit = 'contain';
-                  v.style.background = '#000';
-                  v.style.transform = 'none';
-                  v.style.zIndex = '2147483647';
-                }
+              var s = document.getElementById('kqc-fs-style');
+              if (!s && (document.head || document.documentElement)) {
+                s = document.createElement('style');
+                s.id = 'kqc-fs-style';
+                s.textContent = cssText;
+                (document.head || document.documentElement).appendChild(s);
               }
-
-              function clickSkipAds() {
-                var selectors = ['.ytp-ad-skip-button','.ytp-ad-skip-button-modern','.ytp-skip-ad-button','.ytp-ad-overlay-close-button','.ytp-ad-skip-button-slot button','[class*="skip-ad"]','[class*="ad-skip"]'];
-                for (var i = 0; i < selectors.length; i++) {
-                  var el = document.querySelector(selectors[i]);
-                  if (el) { try { el.click(); return true; } catch (e) {} }
-                }
-                var btns = document.querySelectorAll('button, [role="button"]');
-                for (var j = 0; j < btns.length; j++) {
-                  var txt = (btns[j].innerText || btns[j].textContent || '').trim().toLowerCase();
-                  if (txt === 'bỏ qua' || txt === 'bỏ qua quảng cáo' || txt === 'skip' || txt === 'skip ad' || txt === 'skip ads') {
-                    try { btns[j].click(); return true; } catch (e) {}
-                  }
-                }
-                return false;
-              }
-
-              // Gentle single-shot ad skip (never spams 16x/currentTime every tick so TV decoder stays healthy)
-              function handleActiveAd() {
-                clickSkipAds();
-                var v = document.querySelector('video');
-                if (!v) return;
-                if (!v.muted) v.muted = true;
-                if (!window.__kqcAdJumped && isFinite(v.duration) && v.duration > 1 && v.currentTime < v.duration - 0.5) {
-                  window.__kqcAdJumped = true;
-                  try { v.currentTime = v.duration - 0.25; } catch (e) {}
-                }
-                if (v.paused) v.play().catch(function(){});
-              }
-
-              function clickContinueWatching() {
-                var confirmBtn = document.querySelector('#confirm-button button, yt-confirm-dialog-renderer #confirm-button button');
-                if (confirmBtn) { confirmBtn.click(); return true; }
-                var dialogs = document.querySelectorAll('tp-yt-paper-dialog, ytd-popup-container, .yt-dialog, [role="dialog"], ytm-dialog');
-                for (var d = 0; d < dialogs.length; d++) {
-                  var db = dialogs[d].querySelectorAll('button, [role="button"], yt-button-renderer');
-                  for (var k = 0; k < db.length; k++) {
-                    var t = (db[k].innerText || db[k].textContent || '').trim().toLowerCase();
-                    if (t === 'có' || t === 'tiếp tục' || t === 'tiếp tục xem' || t === 'yes' || t === 'continue' || t === 'continue watching') {
-                      db[k].click();
-                      return true;
-                    }
-                  }
-                }
-                return false;
-              }
-
-              // In-place resume only — NEVER reloads the entire WebView page mid-song!
-              function tryInPlacePlay() {
-                var p = document.getElementById('movie_player');
-                if (p && typeof p.playVideo === 'function') {
-                  try { p.playVideo(); } catch (e) {}
-                }
-              }
-
-              ensureFullscreenStyle();
               if (window.__kqcTimer) clearInterval(window.__kqcTimer);
               window.__kqcTimer = setInterval(function(){
-                ensureFullscreenStyle();
-                clickContinueWatching();
-                clickSkipAds();
-
-                var cc = document.querySelector('.ytp-subtitles-button[aria-pressed="true"]');
-                if (cc) cc.click();
-                var unmute = document.querySelector('.ytm-unmute-button, .ytp-unmute, button[aria-label*="Unmute"], button[aria-label*="Bật tiếng"]');
-                if (unmute) unmute.click();
-
-                var p = document.getElementById('movie_player');
-                if (p && !window.__kqcHdSet) {
-                  try {
-                    if (typeof p.setPlaybackQuality === 'function') p.setPlaybackQuality('hd720');
-                    if (typeof p.unMute === 'function') p.unMute();
-                    if (typeof p.setVolume === 'function') p.setVolume(100);
-                    window.__kqcHdSet = true;
-                  } catch (e) {}
-                }
-
+                var skip = document.querySelector('.ytp-ad-skip-button,.ytp-ad-skip-button-modern,.ytp-skip-ad-button');
+                if (skip) try { skip.click(); } catch (_) {}
                 var v = document.querySelector('video');
                 if (v) {
-                  var adShowing = document.querySelector('.ad-showing, .ad-interrupting');
-                  if (adShowing) {
-                    handleActiveAd();
+                  if (document.querySelector('.ad-showing,.ad-interrupting')) {
+                    v.muted = true;
+                    if (!window.__kqcAdJumped && isFinite(v.duration) && v.duration > 1) {
+                      window.__kqcAdJumped = true;
+                      try { v.currentTime = v.duration - 0.2; } catch (_) {}
+                    }
                     return;
                   }
                   window.__kqcAdJumped = false;
-                  if (v.playbackRate !== 1.0) { try { v.playbackRate = 1.0; } catch (e) {} }
-                  if (v.currentTime > 0.5) {
-                    var curSec = Math.floor(v.currentTime);
-                    var durSec = (isFinite(v.duration) && v.duration > 0) ? Math.floor(v.duration) : 0;
-                    if (window.KqcBridge && (window.__kqcLastSentSec !== curSec || window.__kqcLastSentDur !== durSec)) {
-                      window.__kqcLastSentSec = curSec;
-                      window.__kqcLastSentDur = durSec;
-                      window.KqcBridge.onProgress(curSec, durSec);
-                    }
-                  }
                   if (v.muted) v.muted = false;
-                  if (v.volume !== 1.0) v.volume = 1.0;
-                  if (v.paused && !window.__kqcUserPaused) {
-                    v.play().catch(function(){ tryInPlacePlay(); });
+                  if (v.currentTime > 0.5 && window.KqcBridge) {
+                    window.KqcBridge.onProgress(Math.floor(v.currentTime), isFinite(v.duration) ? Math.floor(v.duration) : 0);
                   }
                   if (!v.__kqcBound) {
                     v.__kqcBound = true;
                     v.addEventListener('ended', function(){
-                      if (!document.querySelector('.ad-showing, .ad-interrupting') && window.KqcBridge) {
-                        window.KqcBridge.onVideoEnded();
-                      }
+                      if (!document.querySelector('.ad-showing,.ad-interrupting') && window.KqcBridge) window.KqcBridge.onVideoEnded();
                     });
                   }
                 }
@@ -364,6 +363,8 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
 
     override fun onPlaySong(song: SongItem) {
         mainHandler.post {
+            currentSong = song
+            usingEmbedPlayer = true
             state.posSec = 0
             state.durSec = 0
             state.paused = false
@@ -372,11 +373,7 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
             playerWebView.visibility = View.VISIBLE
             miniQrCard.visibility = View.VISIBLE
             miniQrCard.bringToFront()
-            playerWebView.evaluateJavascript(
-                "window.__kqcUserPaused = false; window.__kqcHdSet = false; window.__kqcAdJumped = false; window.__kqcLastSentSec = -1; window.__kqcLastSentDur = -1;",
-                null
-            )
-            playerWebView.loadUrl("https://www.youtube.com/watch?v=${song.id}&vq=hd720")
+            loadCleanEmbedPlayer(song)
             showBanner("Đang phát: ${song.title}")
             updateQueueUi()
         }
@@ -385,11 +382,12 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
     override fun onPauseToggle() {
         mainHandler.post {
             val pausedFlag = if (state.paused) "true" else "false"
-            val action = if (state.paused) "v.pause();" else "v.play().catch(function(){});"
-            playerWebView.evaluateJavascript(
-                "(function(){window.__kqcUserPaused=$pausedFlag;var v=document.querySelector('video');if(v){$action}})();",
-                null
-            )
+            if (usingEmbedPlayer) {
+                playerWebView.evaluateJavascript("if(window.__kqcPause)window.__kqcPause($pausedFlag);", null)
+            } else {
+                val action = if (state.paused) "v.pause();" else "v.play().catch(function(){});"
+                playerWebView.evaluateJavascript("(function(){var v=document.querySelector('video');if(v){$action}})();", null)
+            }
             showBanner(if (state.paused) "Đã tạm dừng" else "Tiếp tục phát")
         }
     }
@@ -397,6 +395,7 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
     override fun onNext() {
         mainHandler.post {
             if (state.current == null) {
+                currentSong = null
                 playerWebView.loadUrl("about:blank")
                 playerWebView.visibility = View.GONE
                 miniQrCard.visibility = View.GONE
@@ -410,10 +409,11 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
     override fun onSeek(posSec: Int) {
         mainHandler.post {
             state.posSec = posSec
-            playerWebView.evaluateJavascript(
-                "(function(){var v=document.querySelector('video');if(v){v.currentTime=$posSec;}})();",
-                null
-            )
+            if (usingEmbedPlayer) {
+                playerWebView.evaluateJavascript("if(window.__kqcSeek)window.__kqcSeek($posSec);", null)
+            } else {
+                playerWebView.evaluateJavascript("(function(){var v=document.querySelector('video');if(v){v.currentTime=$posSec;}})();", null)
+            }
         }
     }
 
