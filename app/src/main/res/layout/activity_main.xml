@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/rootContainer"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#0e0e11"
+    android:keepScreenOn="true">
+
+    <!-- WebView phát video Karaoke toàn màn hình -->
+    <WebView
+        android:id="@+id/playerWebView"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone" />
+
+    <!-- Màn hình chờ TV sang trọng -->
+    <LinearLayout
+        android:id="@+id/idleOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:padding="40dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="KARAOKE KQC"
+            android:textColor="#ff7a45"
+            android:textSize="54sp"
+            android:textStyle="bold"
+            android:letterSpacing="0.06" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="Mở trình duyệt điện thoại cùng mạng Wi-Fi và truy cập:"
+            android:textColor="#8d8d98"
+            android:textSize="20sp" />
+
+        <TextView
+            android:id="@+id/tvLanUrl"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
+            android:background="#17171c"
+            android:paddingLeft="28dp"
+            android:paddingTop="14dp"
+            android:paddingRight="28dp"
+            android:paddingBottom="14dp"
+            android:text="http://0.0.0.0:8080"
+            android:textColor="#f4f4f6"
+            android:textSize="32sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvQueueInfo"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:text="Hàng chờ: 0 bài · Sẵn sàng chọn bài từ điện thoại"
+            android:textColor="#f4f4f6"
+            android:textSize="18sp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="36dp"
+            android:text="© Bản quyền: Thanh Nguyễn  ·  SĐT: 0922336779 - 0923236779"
+            android:textColor="#8d8d98"
+            android:textSize="16sp" />
+    </LinearLayout>
+
+    <!-- Thanh thông báo nổi khi cổ vũ / đổi tông / chuyển bài -->
+    <TextView
+        android:id="@+id/tvToastOverlay"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginTop="24dp"
+        android:background="#CC17171c"
+        android:paddingLeft="24dp"
+        android:paddingTop="10dp"
+        android:paddingRight="24dp"
+        android:paddingBottom="10dp"
+        android:textColor="#ff7a45"
+        android:textSize="22sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
+</FrameLayout>

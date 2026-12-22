@@ -1,0 +1,21 @@
+=== DỰ ÁN ANDROID TV GỐC: KARAOKE KQC ===
+Bản quyền: Thanh Nguyễn · SĐT: 0922336779 - 0923236779
+
+ĐIỂM MẠNH:
+- Dựng mới hoàn toàn từ đầu (package: vn.thanhnguyen.karaokekqc).
+- KHÔNG dùng SecureApplication / KHÔNG xung đột chữ ký / KHÔNG màn hình đen.
+- Tích hợp sẵn máy chủ HTTP LAN cổng 8080 (pure Kotlin, siêu nhẹ).
+- Nhúng sẵn remote.html mới nhất: tìm kiếm giọng nói tiếng Việt, bỏ QR donate,
+  thêm bản quyền Thanh Nguyễn | SĐT: 0922336779 - 0923236779, tên Karaoke KQC.
+- Build tự động bằng GitHub Actions (không cần cài Android Studio trên Windows).
+
+CÁCH BUILD FILE APK TRÊN GITHUB:
+1. Tạo 1 repository MỚI trên GitHub (ví dụ: karaoke-kqc-tv), chọn Private.
+2. Tốt nhất là dùng GitHub Desktop (hoặc git push) đẩy toàn bộ thư mục giải nén lên nhánh main
+   để giữ nguyên cấu trúc thư mục .github/workflows/build-karaoke-kqc.yml.
+3. Vào tab Actions -> đợi "Build Karaoke KQC TV APK" hiện tích xanh (~1-2 phút).
+4. Tải Artifact "Karaoke_KQC_TV_APK" -> giải nén lấy app-debug.apk -> cài lên Android TV!
+
+CÁCH DÙNG TRÊN TV:
+- Mở ứng dụng "Karaoke KQC" trên TV -> nhìn địa chỉ hiển thị trên màn hình (ví dụ http://192.168.1.50:8080).
+- Mở trình duyệt trên điện thoại cùng Wi-Fi -> truy cập đúng địa chỉ đó để tìm bài, chọn bài, điều khiển TV.
