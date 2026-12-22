@@ -96,7 +96,7 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
                 val song = currentSong ?: return@post
                 if (!usingEmbedPlayer) return@post
                 // Only fall back to watch page if owner explicitly disabled embedding (101/150/152)
-                if (errorCode == 101 || errorCode == 150 || errorCode == 152 || errorCode == 153) {
+                if (errorCode == 101 || errorCode == 150) {
                     usingEmbedPlayer = false
                     loadWatchFallback(song)
                 }
@@ -136,7 +136,8 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
         cookieManager.setAcceptThirdPartyCookies(playerWebView, true)
 
         playerWebView.setBackgroundColor(Color.BLACK)
-        playerWebView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        // Use default WebView compositor layer so Xiaomi/Redmi TV video surfaces never go black after ~60s
+        playerWebView.setLayerType(View.LAYER_TYPE_NONE, null)
         playerWebView.addJavascriptInterface(KqcBridge(), "KqcBridge")
 
         playerWebView.webChromeClient = object : WebChromeClient() {
