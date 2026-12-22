@@ -22,12 +22,13 @@ svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 .modebtn{flex:1;height:36px;border:1px solid var(--line);border-radius:10px;background:var(--s1);color:var(--mute);font-size:14px;font-weight:600;cursor:pointer;transition:.15s}
 .modebtn.active{background:var(--acc);border-color:var(--acc);color:#0e0e11}
 
-/* Desktop / Laptop TV Player Frame */
-.dplayer{display:none;margin:12px 16px 6px;background:var(--s1);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+/* Desktop / Laptop 6:4 Split Layout */
+.desktop-split{display:none}
+.dplayer{display:none;background:var(--s1);border:1px solid var(--line);border-radius:14px;overflow:hidden}
 .dplayer.show{display:block}
 .dplayer-bar{display:flex;align-items:center;gap:8px;padding:10px 14px;background:var(--s2);border-bottom:1px solid var(--line)}
 .dplayer-title{flex:1;min-width:0;font-size:14px;font-weight:700;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.dplayer-tag{font-size:11px;font-weight:700;color:var(--acc);letter-spacing:.04em;text-transform:uppercase}
+.dplayer-tag{font-size:11px;font-weight:700;color:var(--acc);letter-spacing:.04em;text-transform:uppercase;white-space:nowrap}
 .dplayer-btn{height:30px;padding:0 12px;border-radius:8px;border:1px solid var(--line);background:var(--s1);color:var(--ink);font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap}
 .dplayer-btn:hover{border-color:var(--acc);color:var(--acc)}
 .dplayer-stage{position:relative;width:100%;aspect-ratio:16/9;background:#000;display:flex;align-items:center;justify-content:center}
@@ -38,7 +39,24 @@ svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 .dplayer.expanded{position:fixed;inset:0;margin:0;z-index:9999;border-radius:0;border:0;display:flex;flex-direction:column}
 .dplayer.expanded .dplayer-stage{flex:1;aspect-ratio:auto;height:auto}
 @media (min-width:900px){
-  body.is-desktop{max-width:1100px!important}
+  body.is-desktop{max-width:100%!important;margin:0!important;padding:12px 14px 86px!important}
+  body.is-desktop .desktop-split{display:grid;grid-template-columns:6fr 4fr;gap:14px;align-items:stretch;width:100%;margin-bottom:14px}
+  body.is-desktop .dplayer{margin:0;display:flex;flex-direction:column;height:100%}
+  body.is-desktop .dplayer.minimized{height:auto;align-self:start}
+  body.is-desktop .dplayer-stage{max-height:56vh}
+  body.is-desktop #top{position:static!important;top:auto!important;margin:0!important;padding:18px 20px!important;background:var(--s1)!important;border:1px solid var(--line)!important;border-radius:14px!important;display:flex!important;flex-direction:column!important;justify-content:center!important;gap:14px!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;min-width:0}
+  body.is-desktop #top .now{display:flex;flex-direction:column;align-items:center;text-align:center;gap:12px}
+  body.is-desktop #top .now .art{width:100%!important;max-width:260px!important;aspect-ratio:16/9!important;height:auto!important;flex:none!important;border-radius:10px!important}
+  body.is-desktop #top .now .info{width:100%;min-width:0}
+  body.is-desktop #top .now .t{font-size:19px!important;line-height:1.35!important;-webkit-line-clamp:2}
+  body.is-desktop #top .seek{margin-top:4px!important}
+  body.is-desktop #top .prog{padding-top:4px!important}
+  body.is-desktop main{width:100%!important;max-width:100%!important;padding:0!important}
+  body.is-desktop .search{position:relative!important;top:0!important;padding:10px 0 8px!important;background:transparent!important}
+  body.is-desktop .list{padding:0!important}
+  body.is-desktop .group{margin:0 0 12px!important}
+  body.is-desktop .head{padding:14px 0 8px!important}
+  body.is-desktop .tabs{left:0;right:0}
 }
 /* Search */
 #voice.listening{color:#ff4d4f;animation:vpulse 1s infinite}
@@ -258,8 +276,16 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll()});a
       '<div class="dplayer-idle"><b>KARAOKE KQC</b>Chọn bài hát bên dưới để phát đồng bộ trên TV và laptop</div>' +
     '</div>';
 
-  const anchor = document.getElementById('pane-search');
-  if(anchor && anchor.parentNode) anchor.parentNode.insertBefore(wrap, anchor);
+  const split = document.createElement('div');
+  split.id = 'desktopSplit';
+  split.className = 'desktop-split';
+  const topEl = document.getElementById('top');
+  const mainEl = document.querySelector('main');
+  if(mainEl && mainEl.parentNode){
+    mainEl.parentNode.insertBefore(split, mainEl);
+    split.appendChild(wrap);
+    if(topEl) split.appendChild(topEl);
+  }
 
   const stage = document.getElementById('dpStage');
   const titleEl = document.getElementById('dpTitle');

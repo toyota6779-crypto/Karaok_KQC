@@ -1,11 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/rootContainer"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#0e0e11"
+    android:background="#000000"
     android:keepScreenOn="true">
 
+    <!-- Native ExoPlayer: 100% fullscreen from frame 1, zero ads, zero YouTube UI -->
+    <androidx.media3.ui.PlayerView
+        android:id="@+id/exoPlayerView"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#000000"
+        android:visibility="gone"
+        app:use_controller="false"
+        app:resize_mode="fit"
+        app:shutter_background_color="#000000"
+        app:show_buffering="never"
+        app:surface_type="surface_view" />
+
+    <!-- Fallback WebView (only used if InnerTube direct extraction fails) -->
     <WebView
         android:id="@+id/playerWebView"
         android:layout_width="match_parent"
@@ -16,6 +31,7 @@
         android:id="@+id/idleOverlay"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:background="#0e0e11"
         android:gravity="center"
         android:orientation="vertical"
         android:padding="28dp">
