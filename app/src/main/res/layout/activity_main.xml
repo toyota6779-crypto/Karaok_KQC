@@ -83,9 +83,18 @@
             android:textSize="15sp" />
 
         <TextView
+            android:id="@+id/tvOverlayStatus"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
+            android:layout_marginTop="6dp"
+            android:text="Mã QR nổi trên SmartTube: Đang kiểm tra quyền..."
+            android:textColor="#8d8d98"
+            android:textSize="14sp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
             android:text="© Bản quyền: Thanh Nguyễn  ·  SĐT: 0922336779 - 0923236779"
             android:textColor="#8d8d98"
             android:textSize="15sp" />

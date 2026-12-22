@@ -58,6 +58,28 @@ svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
   body.is-desktop .head{padding:14px 0 8px!important}
   body.is-desktop .tabs{left:0;right:0}
 }
+/* Mic Permission Dialog (Android / PC / iOS) */
+#micModal{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;padding:18px;background:#000a;-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+#micModal[hidden]{display:none}
+.mcard{width:100%;max-width:420px;background:var(--s1);border:1px solid #ffffff1f;border-radius:16px;padding:20px 18px 16px;box-shadow:0 20px 50px #000b}
+.mcard-head{display:flex;align-items:center;gap:12px;margin-bottom:10px}
+.mcard-ico{width:42px;height:42px;border-radius:12px;background:#ff7a4526;color:var(--acc);display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.mcard-title{font-size:17px;font-weight:700;line-height:1.25}
+.mcard-os{font-size:12px;color:var(--acc);font-weight:600;margin-top:2px}
+.mcard-desc{font-size:14px;line-height:1.5;color:#d0d0d8;margin:0 0 12px}
+.mcard-tip{font-size:12.5px;line-height:1.5;color:var(--mute);background:var(--s2);border-radius:10px;padding:10px 12px;margin:0 0 14px;word-break:break-word}
+.mcard-tip code{color:#ffd0b8;background:#0005;padding:1px 5px;border-radius:5px;font-size:12px}
+.mcard-copy{display:inline-flex;align-items:center;gap:6px;margin-top:8px;height:30px;padding:0 10px;border-radius:8px;background:#ffffff14;color:var(--ink);font-size:12px;font-weight:600}
+.mcard-copy:hover{background:#ffffff24}
+.mcard-actions{display:flex;gap:10px}
+.mcard-btn{flex:1;height:42px;border-radius:10px;font-size:14.5px;font-weight:700;display:flex;align-items:center;justify-content:center}
+.mcard-deny{background:var(--s2);color:#d0d0d8}
+.mcard-allow{background:var(--acc);color:#0e0e11}
+.mcard-allow:active{opacity:.88}
+.mic-row{display:flex;align-items:center;gap:8px;margin-top:8px}
+.mic-row[hidden]{display:none}
+.mic-row select{flex:1;min-width:0;height:36px;border-radius:10px;border:1px solid var(--line);background:var(--s1);color:var(--ink);padding:0 10px;font-size:13px}
+.mic-perm-btn{height:36px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--s1);color:var(--acc);font-size:12.5px;font-weight:600;white-space:nowrap}
 /* Search */
 #voice.listening{color:#ff4d4f;animation:vpulse 1s infinite}
 @keyframes vpulse{0%,100%{transform:scale(1);opacity:1}50%{transform:scale(1.18);opacity:.65}}
@@ -141,7 +163,7 @@ function showScore(s){$('score').hidden=false;$('scorePts').textContent=s.points
 let tl={pos:0,dur:0,at:0,paused:true};
 function clock(ms){const t=Math.max(0,Math.round(ms/1000));return Math.floor(t/60)+':'+String(t%60).padStart(2,'0')}
 let drag=null,seekHold=0;
-function drawTimeline(){const ok=!!(tl.dur>1000&&current),pos=drag!==null?drag*tl.dur:Math.min(ok?tl.dur:Infinity,Math.max(0,tl.pos+(tl.paused?0:Date.now()-tl.at))),pct=ok?Math.max(0,Math.min(100,(pos/tl.dur*100))).toFixed(2)+'%':'0%';$('elapsed').textContent=current?fmt(pos):'0:00';$('remain').textContent=ok?'-'+fmt(Math.max(0,tl.dur-pos)):'--:--';$('fill').style.width=pct;$('knob').style.left=pct;$('seek').classList.toggle('off',!ok);$('seek').setAttribute('aria-disabled',!ok);$('seek').setAttribute('aria-valuenow',ok?Math.round(pos/1000):0);$('seek').setAttribute('aria-valuemax',ok?Math.round(tl.dur/1000):0)}
+function drawTimeline(){const ok=!!(tl.dur>1000&&current),pos=drag!==null?drag*tl.dur:Math.min(ok?tl.dur:Infinity,Math.max(0,tl.pos+(tl.paused?0:Date.now()-tl.at))),pct=ok?Math.max(0,Math.min(100,(pos/tl.dur*100))).toFixed(2)+'%':'0%';$('elapsed').textContent=current?clock(pos):'0:00';$('remain').textContent=ok?'-'+clock(Math.max(0,tl.dur-pos)):'--:--';$('fill').style.width=pct;$('knob').style.left=pct;$('seek').classList.toggle('off',!ok);$('seek').setAttribute('aria-disabled',!ok);$('seek').setAttribute('aria-valuenow',ok?Math.round(pos/1000):0);$('seek').setAttribute('aria-valuemax',ok?Math.round(tl.dur/1000):0)}
 function frac(e){const b=$('seek').querySelector('.bar').getBoundingClientRect();return Math.max(0,Math.min(1,(e.clientX-b.left)/b.width))}
 function seekTo(ms){ms=Math.max(0,Math.min(tl.dur-1000,ms));tl.pos=ms;tl.at=Date.now();seekHold=Date.now()+1500;drawTimeline();api('/seek',{ms:Math.round(ms)}).catch(e=>message(e.message))}
 $('seek').addEventListener('pointerdown',e=>{if(!tl.dur)return;e.preventDefault();try{$('seek').setPointerCapture(e.pointerId)}catch(_){}$('seek').classList.add('drag');drag=frac(e);drawTimeline()});
@@ -163,87 +185,269 @@ let searchMode='karaoke';document.querySelectorAll('.modebtn').forEach(b=>b.oncl
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   const btn = $('voice'), input = $('query'), st = $('searchStatus');
   if(!btn) return;
+
+  const ua = navigator.userAgent || '';
+  const isIOS = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const isAndroid = /Android/i.test(ua);
+  const isEdge = /Edg\//.test(ua);
+  const osLabel = isIOS ? 'iOS (iPhone / iPad)' : isAndroid ? 'Android' : 'PC / Laptop';
+  const secureOk = !!window.isSecureContext && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+  const PERM_KEY = 'kqc_mic_choice';
+
+  // Mic device row (useful on PC/Laptop with multiple mics)
+  let micRow = document.getElementById('micRow');
   let micSel = document.getElementById('micSelect');
-  if(!micSel){
+  if(!micRow){
+    micRow = document.createElement('div');
+    micRow.id = 'micRow';
+    micRow.className = 'mic-row';
+    micRow.hidden = true;
     micSel = document.createElement('select');
     micSel.id = 'micSelect';
-    micSel.hidden = true;
-    micSel.style.cssText = 'width:100%;margin-top:8px;height:36px;border-radius:10px;border:1px solid var(--line);background:var(--s1);color:var(--ink);padding:0 10px;font-size:13px;';
-    st.parentNode.insertBefore(micSel, st);
+    micSel.setAttribute('aria-label', 'Chọn micro');
+    const permBtn = document.createElement('button');
+    permBtn.type = 'button';
+    permBtn.className = 'mic-perm-btn';
+    permBtn.textContent = 'Quyền Micro';
+    permBtn.onclick = () => openMicModal('settings');
+    micRow.append(micSel, permBtn);
+    st.parentNode.insertBefore(micRow, st);
   }
-  async function requestMicPermission(){
-    if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return true;
+
+  // Permission dialog DOM (Allow / Deny)
+  let modal = document.getElementById('micModal');
+  if(!modal){
+    modal = document.createElement('div');
+    modal.id = 'micModal';
+    modal.hidden = true;
+    modal.innerHTML =
+      '<div class="mcard" role="dialog" aria-modal="true" aria-labelledby="micModalTitle">' +
+        '<div class="mcard-head">' +
+          '<div class="mcard-ico"><svg><use href="#i-mic"/></svg></div>' +
+          '<div>' +
+            '<div class="mcard-title" id="micModalTitle">Cho phép tìm kiếm bằng giọng nói?</div>' +
+            '<div class="mcard-os" id="micModalOs"></div>' +
+          '</div>' +
+        '</div>' +
+        '<p class="mcard-desc" id="micModalDesc"></p>' +
+        '<div class="mcard-tip" id="micModalTip" hidden></div>' +
+        '<div class="mcard-actions">' +
+          '<button type="button" class="mcard-btn mcard-deny" id="micDenyBtn">Không cho phép</button>' +
+          '<button type="button" class="mcard-btn mcard-allow" id="micAllowBtn">Cho phép</button>' +
+        '</div>' +
+      '</div>';
+    document.body.appendChild(modal);
+  }
+
+  const mOs = document.getElementById('micModalOs');
+  const mDesc = document.getElementById('micModalDesc');
+  const mTip = document.getElementById('micModalTip');
+  const mAllow = document.getElementById('micAllowBtn');
+  const mDeny = document.getElementById('micDenyBtn');
+
+  function makeCopyTipHtml(flagUrl){
+    const safeOrigin = location.origin;
+    return 'Trình duyệt trên kết nối nội bộ <code>' + safeOrigin + '</code> thường chặn Micro tự động. ' +
+      'Để hiện hộp thoại <b>Cho phép / Chặn</b> chuẩn: mở <code>' + flagUrl + '</code>, dán địa chỉ bên dưới → chọn <b>Enabled</b> → khởi động lại trình duyệt.' +
+      '<br><button type="button" class="mcard-copy" id="micCopyOriginBtn">Sao chép địa chỉ TV</button>';
+  }
+
+  function bindCopyBtn(){
+    const cb = document.getElementById('micCopyOriginBtn');
+    if(!cb) return;
+    cb.onclick = async () => {
+      try {
+        if(navigator.clipboard && navigator.clipboard.writeText){
+          await navigator.clipboard.writeText(location.origin);
+        } else {
+          const ta = document.createElement('textarea');
+          ta.value = location.origin;
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          ta.remove();
+        }
+        cb.textContent = 'Đã sao chép: ' + location.origin;
+      } catch(_){
+        cb.textContent = location.origin;
+      }
+    };
+  }
+
+  function openMicModal(reason){
+    mOs.textContent = 'Thiết bị phát hiện: ' + osLabel;
+    mTip.hidden = true;
+    mAllow.textContent = 'Cho phép';
+    mDeny.textContent = 'Không cho phép';
+
+    if(isIOS && !secureOk){
+      const httpsUrl = 'https://' + location.hostname + ':8443' + location.search;
+      const certUrl = 'http://' + location.hostname + ':8080/kqc-ca.cer';
+      mDesc.textContent = 'Trên iPhone/iPad (Safari & Chrome), bạn cần mở địa chỉ HTTPS nội bộ để hiện hộp thoại Cho phép Micro gốc.';
+      mTip.innerHTML =
+        '<b>Cách bật HTTPS (làm 1 lần trên mỗi iPhone):</b><br>' +
+        '1. Nhấn <a href="' + certUrl + '" style="color:#ffd0b8;font-weight:700">Tải chứng chỉ Karaoke KQC</a> → <b>Cài đặt</b> → <b>Đã tải về hồ sơ</b> → <b>Cài đặt</b>.<br>' +
+        '2. Vào <b>Cài đặt chung → Giới thiệu → Cài đặt tin cậy chứng nhận</b> → Bật <b>Karaoke KQC Local CA</b>.<br>' +
+        '3. Nhấn <a href="' + httpsUrl + '" style="color:#4ade80;font-weight:700">Mở bản HTTPS (8443)</a> rồi bấm 🎤 → <b>Cho phép</b>.' +
+        '<div style="display:flex;gap:8px;margin-top:10px">' +
+          '<a class="mcard-copy" style="margin-top:0;text-decoration:none" href="' + certUrl + '">1. Tải chứng chỉ</a>' +
+          '<a class="mcard-copy" style="margin-top:0;text-decoration:none;background:#30d15833;color:#6ee7b7" href="' + httpsUrl + '">2. Mở HTTPS</a>' +
+        '</div>' +
+        '<div style="margin-top:8px">Hoặc nhấn <b>Mở bàn phím nói</b> bên dưới để dùng 🎤 trên bàn phím iPhone ngay không cần cài chứng chỉ.</div>';
+      mTip.hidden = false;
+      mAllow.textContent = 'Mở bàn phím nói';
+    } else if(!secureOk){
+      const flagUrl = isEdge
+        ? 'edge://flags/#unsafely-treat-insecure-origin-as-secure'
+        : 'chrome://flags/#unsafely-treat-insecure-origin-as-secure';
+      mDesc.textContent = 'Karaoke KQC cần quyền Micro để nghe tên bài hát tiếng Việt và tự động tìm kiếm.';
+      mTip.innerHTML = makeCopyTipHtml(flagUrl) +
+        (isAndroid ? '<br><small style="color:#ffd0b8">Hoặc cài app <b>Karaoke KQC Remote</b> để bấm 🎤 chạy ngay trên Android.</small>' : '');
+      mTip.hidden = false;
+      bindCopyBtn();
+    } else if(reason === 'denied'){
+      mDesc.textContent = 'Quyền Micro hiện đang bị từ chối trong trình duyệt. Bạn có muốn cấp lại quyền để tìm nhạc bằng giọng nói không?';
+      mTip.innerHTML = 'Nếu không thấy hộp thoại hiện lên, nhấn biểu tượng 🔒/⚙️ bên cạnh thanh địa chỉ → bật <b>Micro</b> sang <b>Cho phép</b>.';
+      mTip.hidden = false;
+    } else {
+      mDesc.textContent = 'Cho phép Karaoke KQC sử dụng Micro để tìm nhanh bài hát Karaoke hoặc Nghe nhạc bằng giọng nói tiếng Việt?';
+      if(isAndroid && !SR){
+        mTip.innerHTML = 'Trình duyệt này sẽ mở quyền Micro rồi chuyển sang bàn phím giọng nói tiếng Việt.';
+        mTip.hidden = false;
+      }
+    }
+    modal.hidden = false;
+  }
+
+  function closeMicModal(){
+    modal.hidden = true;
+  }
+
+  async function loadMicDevices(){
+    if(!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+    try {
+      const devs = await navigator.mediaDevices.enumerateDevices();
+      const mics = devs.filter(d => d.kind === 'audioinput');
+      if(mics.length > 0){
+        const cur = micSel.value;
+        micSel.innerHTML = mics.map((d, i) =>
+          '<option value="' + d.deviceId + '">' + (d.label || ('Micro ' + (i + 1))) + '</option>'
+        ).join('');
+        if(cur) micSel.value = cur;
+        micRow.hidden = mics.length <= 1 && !secureOk;
+      }
+    } catch(_){}
+  }
+
+  async function requestNativeMic(){
+    if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return false;
     const deviceId = micSel.value || undefined;
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: deviceId ? { deviceId: { exact: deviceId } } : true
     });
     stream.getTracks().forEach(t => t.stop());
-    if(navigator.mediaDevices.enumerateDevices){
-      const devs = await navigator.mediaDevices.enumerateDevices();
-      const mics = devs.filter(d => d.kind === 'audioinput');
-      if(mics.length > 1){
-        const cur = micSel.value;
-        micSel.innerHTML = mics.map((d, i) => '<option value="' + d.deviceId + '">' + (d.label || ('Micro ' + (i + 1))) + '</option>').join('');
-        if(cur) micSel.value = cur;
-        micSel.hidden = false;
-      }
-    }
+    await loadMicDevices();
     return true;
   }
-  if(!SR){
-    btn.onclick = async () => {
-      try {
-        await requestMicPermission();
-        st.textContent = 'Đã cấp quyền Micro. Hãy chạm nút 🎤 trên bàn phím để nói tên bài.';
-      } catch(e) {
-        st.textContent = 'Không thể truy cập Micro. Vui lòng kiểm tra quyền trình duyệt.';
-      }
-      input.focus();
-    };
-    return;
-  }
-  const rec = new SR();
-  rec.lang = 'vi-VN';
-  rec.interimResults = true;
-  rec.maxAlternatives = 1;
-  let active = false;
 
-  rec.onstart = () => {
-    active = true;
-    btn.classList.add('listening');
-    st.textContent = 'Đang nghe… hãy đọc tên bài hát hoặc ca sĩ';
-  };
-  rec.onresult = e => {
-    const txt = Array.from(e.results).map(r => r[0].transcript).join('').trim();
-    input.value = txt;
-    $('clear').hidden = !txt;
-    if(e.results[e.results.length - 1].isFinal && txt){
-      $('searchForm').requestSubmit();
+  let rec = null;
+  let active = false;
+  if(SR){
+    rec = new SR();
+    rec.lang = 'vi-VN';
+    rec.interimResults = true;
+    rec.maxAlternatives = 1;
+    rec.onstart = () => {
+      active = true;
+      btn.classList.add('listening');
+      st.textContent = 'Đang nghe… hãy đọc tên bài hát hoặc ca sĩ';
+    };
+    rec.onresult = e => {
+      const txt = Array.from(e.results).map(r => r[0].transcript).join('').trim();
+      input.value = txt;
+      $('clear').hidden = !txt;
+      if(e.results[e.results.length - 1].isFinal && txt){
+        $('searchForm').requestSubmit();
+      }
+    };
+    rec.onerror = e => {
+      active = false;
+      btn.classList.remove('listening');
+      if(e.error === 'not-allowed' || e.error === 'service-not-allowed'){
+        try { localStorage.setItem(PERM_KEY, 'denied'); } catch(_){}
+        st.textContent = 'Chưa được phép dùng Micro. Nhấn lại 🎤 để mở hộp thoại cấp quyền.';
+        openMicModal('denied');
+      } else if(e.error === 'no-speech'){
+        st.textContent = 'Chưa nghe thấy giọng nói, bạn nhấn 🎤 thử lại nhé.';
+      } else {
+        st.textContent = 'Không nghe rõ, bạn thử lại nhé.';
+      }
+    };
+    rec.onend = () => {
+      active = false;
+      btn.classList.remove('listening');
+    };
+  }
+
+  function startKeyboardDictation(){
+    input.focus();
+    st.textContent = 'Hãy chạm biểu tượng 🎤 trên bàn phím để đọc tên bài hát.';
+  }
+
+  async function runVoiceAfterAllow(){
+    closeMicModal();
+    if(isIOS && !secureOk){
+      startKeyboardDictation();
+      return;
     }
-  };
-  rec.onerror = e => {
-    if(e.error === 'not-allowed' || e.error === 'service-not-allowed'){
-      st.textContent = 'Hãy cho phép quyền Micro trong trình duyệt (hoặc bật HTTPS/flag trên HTTP LAN).';
-    } else {
-      st.textContent = 'Không nghe rõ, bạn thử lại nhé.';
-    }
-  };
-  rec.onend = () => {
-    active = false;
-    btn.classList.remove('listening');
-  };
-  btn.onclick = async () => {
-    if(active){ rec.stop(); return; }
     try {
-      await requestMicPermission();
-      rec.start();
-    } catch(e) {
-      const isEdge = /Edg\//.test(navigator.userAgent);
-      st.textContent = 'Trình duyệt chặn Micro trên HTTP LAN. Laptop: mở ' +
-        (isEdge ? 'edge://flags' : 'chrome://flags') +
-        '/#unsafely-treat-insecure-origin-as-secure, điền ' + location.origin + ' → Enabled.';
-      input.focus();
+      const asked = await requestNativeMic();
+      if(asked){
+        try { localStorage.setItem(PERM_KEY, 'allow'); } catch(_){}
+      }
+      if(rec){
+        // Start speech recognition right after permission succeeds
+        try { rec.start(); } catch(_){}
+      } else {
+        startKeyboardDictation();
+      }
+    } catch(e){
+      try { localStorage.setItem(PERM_KEY, 'denied'); } catch(_){}
+      if(isIOS || (!secureOk && !SR)){
+        startKeyboardDictation();
+      } else {
+        st.textContent = 'Trình duyệt từ chối hoặc chặn Micro. Nhấn 🎤 để xem hướng dẫn bật quyền.';
+        openMicModal('denied');
+      }
     }
+  }
+
+  mDeny.onclick = () => {
+    try { localStorage.setItem(PERM_KEY, 'denied'); } catch(_){}
+    closeMicModal();
+    st.textContent = 'Đã từ chối quyền Micro. Bạn vẫn có thể gõ hoặc dùng bàn phím để tìm bài.';
+  };
+  mAllow.onclick = () => runVoiceAfterAllow();
+  modal.addEventListener('click', e => { if(e.target === modal) closeMicModal(); });
+
+  btn.onclick = () => {
+    if(active && rec){ rec.stop(); return; }
+    let saved = '';
+    try { saved = localStorage.getItem(PERM_KEY) || ''; } catch(_){}
+    if(saved === 'allow' && secureOk){
+      if(rec){
+        try {
+          rec.start();
+          loadMicDevices();
+        } catch(_){
+          openMicModal('settings');
+        }
+      } else {
+        runVoiceAfterAllow();
+      }
+      return;
+    }
+    openMicModal(saved === 'denied' ? 'denied' : 'ask');
   };
 })();
 $('addLink').onclick=async()=>{try{await add($('link').value,$('title').value);$('link').value='';$('title').value=''}catch(e){message(e.message)}};

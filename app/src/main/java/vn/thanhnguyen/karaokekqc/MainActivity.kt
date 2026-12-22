@@ -5,13 +5,20 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.Typeface
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
@@ -44,6 +51,7 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
     private lateinit var tvLanUrl: TextView
     private lateinit var tvQueueInfo: TextView
     private lateinit var tvPlayerEngine: TextView
+    private lateinit var tvOverlayStatus: TextView
     private lateinit var tvToastOverlay: TextView
 
     private val state = KaraokeState()
@@ -54,6 +62,9 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
 
     private var usingSmartTube = false
     private var currentSong: SongItem? = null
+    private var qrBitmapCache: Bitmap? = null
+    private var floatingQrView: View? = null
+    private var askedOverlayPermission = false
 
     // SmartTube package names in priority order (v30.56+ changed to org.smarttube.stable)
     private val smartTubePackages = listOf(
@@ -119,36 +130,157 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
         tvLanUrl = findViewById(R.id.tvLanUrl)
         tvQueueInfo = findViewById(R.id.tvQueueInfo)
         tvPlayerEngine = findViewById(R.id.tvPlayerEngine)
+        tvOverlayStatus = findViewById(R.id.tvOverlayStatus)
         tvToastOverlay = findViewById(R.id.tvToastOverlay)
 
         setupFallbackWebView()
 
         val ip = getLocalIpAddress()
         val lanUrl = "http://$ip:$port"
-        tvLanUrl.text = lanUrl
+        tvLanUrl.text = "$lanUrl  ·  iPhone HTTPS: https://$ip:8443"
         val qrBitmap = generateQrBitmap(lanUrl, 512)
+        qrBitmapCache = qrBitmap
         if (qrBitmap != null) {
             ivQrLarge.setImageBitmap(qrBitmap)
             ivQrMini.setImageBitmap(qrBitmap)
         }
 
-        lanServer = LanHttpServer(this, port, state, this)
+        lanServer = LanHttpServer(this, port, state, this, lanIp = ip, httpsPort = 8443)
         lanServer.start()
         updateEngineStatusUi()
+        updateOverlayStatusUi()
         updateQueueUi()
     }
 
     override fun onResume() {
         super.onResume()
         enableImmersiveFullscreen()
+        hideFloatingQrOverlay()
         updateEngineStatusUi()
+        updateOverlayStatusUi()
         updateQueueUi()
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        hideFloatingQrOverlay()
         lanServer.stop()
         playerWebView.destroy()
+    }
+
+    private fun canDrawQrOverlay(): Boolean {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)
+    }
+
+    private fun updateOverlayStatusUi() {
+        if (canDrawQrOverlay()) {
+            tvOverlayStatus.text = "Mã QR nổi trên SmartTube: Đã bật"
+            tvOverlayStatus.setTextColor(Color.parseColor("#4ade80"))
+        } else {
+            tvOverlayStatus.text = "Mã QR nổi trên SmartTube: Chưa cấp quyền 'Hiển thị trên ứng dụng khác'"
+            tvOverlayStatus.setTextColor(Color.parseColor("#fbbf24"))
+        }
+    }
+
+    private fun requestOverlayPermissionOnce() {
+        if (askedOverlayPermission || canDrawQrOverlay()) return
+        askedOverlayPermission = true
+        try {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:$packageName")
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+        } catch (_: Exception) {
+            showBanner("Hãy bật quyền 'Hiển thị trên ứng dụng khác' cho Karaoke KQC trong Cài đặt TV")
+        }
+    }
+
+    private fun dpToPx(dp: Int): Int {
+        return TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            dp.toFloat(),
+            resources.displayMetrics
+        ).toInt()
+    }
+
+    private fun showFloatingQrOverlay() {
+        if (!canDrawQrOverlay()) {
+            requestOverlayPermissionOnce()
+            return
+        }
+        val bitmap = qrBitmapCache ?: return
+        if (floatingQrView != null) return
+
+        try {
+            val wm = applicationContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            val card = LinearLayout(applicationContext).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setBackgroundColor(Color.parseColor("#E6FFFFFF"))
+                val pad = dpToPx(6)
+                setPadding(pad, pad, pad, pad)
+            }
+
+            val imgSize = dpToPx(86)
+            val qrView = ImageView(applicationContext).apply {
+                setImageBitmap(bitmap)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                layoutParams = LinearLayout.LayoutParams(imgSize, imgSize)
+            }
+            val label = TextView(applicationContext).apply {
+                text = "Quét chọn bài"
+                setTextColor(Color.parseColor("#0e0e11"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+                typeface = Typeface.DEFAULT_BOLD
+                val lp = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dpToPx(2) }
+                layoutParams = lp
+            }
+
+            card.addView(qrView)
+            card.addView(label)
+
+            val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            } else {
+                @Suppress("DEPRECATION")
+                WindowManager.LayoutParams.TYPE_PHONE
+            }
+
+            val params = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                overlayType,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.END
+                x = dpToPx(16)
+                y = dpToPx(16)
+            }
+
+            wm.addView(card, params)
+            floatingQrView = card
+        } catch (_: Exception) {
+            floatingQrView = null
+        }
+    }
+
+    private fun hideFloatingQrOverlay() {
+        val view = floatingQrView ?: return
+        try {
+            val wm = applicationContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            wm.removeView(view)
+        } catch (_: Exception) {
+        }
+        floatingQrView = null
     }
 
     private fun setupFallbackWebView() {
@@ -357,9 +489,11 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
                 playerWebView.visibility = View.GONE
                 miniQrCard.visibility = View.GONE
                 idleOverlay.visibility = View.VISIBLE
+                showFloatingQrOverlay()
                 showBanner("Đang phát trên SmartTube: ${song.title}")
             } else {
                 usingSmartTube = false
+                hideFloatingQrOverlay()
                 idleOverlay.visibility = View.GONE
                 playerWebView.visibility = View.VISIBLE
                 miniQrCard.visibility = View.VISIBLE
@@ -368,6 +502,7 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
                 showBanner("Chưa cài SmartTube — phát dự phòng: ${song.title}")
             }
             updateEngineStatusUi()
+            updateOverlayStatusUi()
             updateQueueUi()
         }
     }
@@ -388,6 +523,7 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
         mainHandler.post {
             if (state.current == null) {
                 currentSong = null
+                hideFloatingQrOverlay()
                 playerWebView.loadUrl("about:blank")
                 playerWebView.visibility = View.GONE
                 miniQrCard.visibility = View.GONE

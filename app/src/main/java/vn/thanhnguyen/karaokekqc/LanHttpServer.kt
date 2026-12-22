@@ -8,6 +8,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
 import java.util.concurrent.Executors
+import javax.net.ssl.SSLServerSocket
 
 interface PlayerCommandListener {
     fun onPlaySong(song: SongItem)
@@ -24,11 +25,17 @@ class LanHttpServer(
     private val context: Context,
     private val port: Int,
     private val state: KaraokeState,
-    private val listener: PlayerCommandListener
+    private val listener: PlayerCommandListener,
+    private val lanIp: String = "0.0.0.0",
+    private val httpsPort: Int = 8443
 ) {
     private var serverSocket: ServerSocket? = null
+    private var sslServerSocket: SSLServerSocket? = null
     private val pool = Executors.newCachedThreadPool()
     @Volatile private var running = false
+    @Volatile var httpsReady: Boolean = false
+        private set
+
     private val remoteHtmlBytes: ByteArray by lazy {
         context.assets.open("remote.html").use { it.readBytes() }
     }
@@ -36,6 +43,8 @@ class LanHttpServer(
     fun start() {
         if (running) return
         running = true
+
+        // 1. Standard HTTP server on port 8080 (PC, Android, QR, CA download)
         pool.execute {
             try {
                 serverSocket = ServerSocket(port)
@@ -46,11 +55,33 @@ class LanHttpServer(
             } catch (_: Exception) {
             }
         }
+
+        // 2. Local HTTPS server on port 8443 (iPhone Safari / Chrome native microphone prompt)
+        pool.execute {
+            try {
+                val bundle = LocalCertManager.loadOrCreate(context, lanIp) ?: return@execute
+                val sslFactory = bundle.sslContext.serverSocketFactory
+                val sslSocket = sslFactory.createServerSocket(httpsPort) as SSLServerSocket
+                sslSocket.enabledProtocols = sslSocket.supportedProtocols.filter {
+                    it == "TLSv1.2" || it == "TLSv1.3"
+                }.toTypedArray().ifEmpty { sslSocket.supportedProtocols }
+                sslServerSocket = sslSocket
+                httpsReady = true
+                while (running) {
+                    val client = sslServerSocket?.accept() ?: break
+                    pool.execute { handleClient(client) }
+                }
+            } catch (_: Exception) {
+                httpsReady = false
+            }
+        }
     }
 
     fun stop() {
         running = false
+        httpsReady = false
         try { serverSocket?.close() } catch (_: Exception) {}
+        try { sslServerSocket?.close() } catch (_: Exception) {}
         pool.shutdownNow()
     }
 
@@ -98,6 +129,31 @@ class LanHttpServer(
                 when (path) {
                     "/", "/remote.html", "/index.html" -> {
                         sendResponse(out, "200 OK", "text/html; charset=utf-8", remoteHtmlBytes)
+                    }
+                    "/kqc-ca.cer" -> {
+                        val caBytes = LocalCertManager.readCaBytes(context)
+                        if (caBytes != null && caBytes.isNotEmpty()) {
+                            sendResponse(
+                                out,
+                                "200 OK",
+                                "application/x-x509-ca-cert",
+                                caBytes,
+                                mapOf("Content-Disposition" to "attachment; filename=\"KaraokeKQC-CA.cer\"")
+                            )
+                        } else {
+                            sendJson(out, JSONObject().put("error", "Chưa tạo được chứng chỉ HTTPS"), "503 Service Unavailable")
+                        }
+                    }
+                    "/https-info" -> {
+                        sendJson(
+                            out,
+                            JSONObject()
+                                .put("ok", true)
+                                .put("enabled", httpsReady)
+                                .put("httpsPort", httpsPort)
+                                .put("httpsUrl", "https://$lanIp:$httpsPort")
+                                .put("certUrl", "http://$lanIp:$port/kqc-ca.cer")
+                        )
                     }
                     "/state" -> {
                         sendJson(out, state.toStateJson())
@@ -233,7 +289,13 @@ class LanHttpServer(
         sendResponse(out, status, "application/json; charset=utf-8", json.toString().toByteArray(Charsets.UTF_8))
     }
 
-    private fun sendResponse(out: OutputStream, status: String, contentType: String, body: ByteArray) {
+    private fun sendResponse(
+        out: OutputStream,
+        status: String,
+        contentType: String,
+        body: ByteArray,
+        extraHeaders: Map<String, String> = emptyMap()
+    ) {
         val header = buildString {
             append("HTTP/1.1 $status\r\n")
             append("Content-Type: $contentType\r\n")
@@ -241,6 +303,9 @@ class LanHttpServer(
             append("Access-Control-Allow-Origin: *\r\n")
             append("Access-Control-Allow-Headers: Content-Type\r\n")
             append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n")
+            for ((k, v) in extraHeaders) {
+                append("$k: $v\r\n")
+            }
             append("Connection: close\r\n\r\n")
         }.toByteArray(Charsets.UTF_8)
         out.write(header)
