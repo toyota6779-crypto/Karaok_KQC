@@ -69,8 +69,9 @@ class KaraokeState {
     @Synchronized
     fun nextSong(): SongItem? {
         pushHistory(current)
-        current = if (waiting.isNotEmpty()) waiting.removeAt(0) else null
-        paused = false
+        val next = if (waiting.isNotEmpty()) waiting.removeAt(0) else null
+        current = next
+        paused = (next == null)
         posSec = 0
         durSec = 0
         posMsOverride = 0L

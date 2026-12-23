@@ -76,7 +76,7 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
         override fun run() {
             refreshNetworkAndQrIfChanged()
             checkSmartTubeAutoAdvance()
-            mainHandler.postDelayed(this, 2000L)
+            mainHandler.postDelayed(this, 800L)
         }
     }
 
@@ -188,8 +188,13 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
     private fun acquireKeepAliveLocks() {
         try {
             val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-            @Suppress("DEPRECATION")
-            val wl = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "KaraokeKQC:WifiLock")
+            val wlMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+            } else {
+                @Suppress("DEPRECATION")
+                WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            }
+            val wl = wm.createWifiLock(wlMode, "KaraokeKQC:WifiLock")
             wl.setReferenceCounted(false)
             if (!wl.isHeld) wl.acquire()
             wifiLock = wl
@@ -267,8 +272,10 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
             if (next != null) {
                 onPlaySong(next)
             } else {
+                state.paused = true
                 onNext()
             }
+            if (::lanServer.isInitialized) lanServer.broadcastState()
         }
     }
 
@@ -586,8 +593,11 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
     override fun onPlaySong(song: SongItem) {
         mainHandler.post {
             currentSong = song
+            lastAutoAdvancedKey = ""
             state.posSec = 0
             state.durSec = 0
+            state.posMsOverride = 0L
+            state.durMsOverride = 0L
             state.paused = false
 
             val smartTubePkg = findInstalledSmartTube()
@@ -620,7 +630,7 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
         mainHandler.post {
             if (usingSmartTube) {
                 val ok = if (state.paused) SmartTubeBridge.pause() else SmartTubeBridge.play()
-                if (!ok) dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+                if (!ok) dispatchMediaKey(if (state.paused) KeyEvent.KEYCODE_MEDIA_PAUSE else KeyEvent.KEYCODE_MEDIA_PLAY)
             } else {
                 val action = if (state.paused) "v.pause();" else "v.play().catch(function(){});"
                 playerWebView.evaluateJavascript("(function(){var v=document.querySelector('video');if(v){$action}})();", null)
@@ -633,6 +643,11 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
         mainHandler.post {
             if (state.current == null) {
                 currentSong = null
+                state.paused = true
+                state.posSec = 0
+                state.durSec = 0
+                state.posMsOverride = 0L
+                state.durMsOverride = 0L
                 hideFloatingQrOverlay()
                 playerWebView.loadUrl("about:blank")
                 playerWebView.visibility = View.GONE
@@ -660,9 +675,13 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
     override fun onPrev() {
         mainHandler.post {
             if (usingSmartTube) {
-                val ok = SmartTubeBridge.skipToPrevious()
-                if (!ok) dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
-                showBanner("Lùi bài trước")
+                val ok = SmartTubeBridge.seekTo(0L)
+                if (!ok && !SmartTubeBridge.skipToPrevious()) {
+                    dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+                }
+                state.posSec = 0
+                state.posMsOverride = 0L
+                showBanner("Hát lại từ đầu bài")
             } else {
                 onSeek(0)
             }

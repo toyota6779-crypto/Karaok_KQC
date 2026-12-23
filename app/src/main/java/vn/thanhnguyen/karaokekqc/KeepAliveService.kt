@@ -14,8 +14,8 @@ import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 
 /**
- * Lightweight ForegroundService that keeps the Karaoke KQC process, Wi-Fi radio,
- * and LAN HTTP/HTTPS ports (8080/8443) active while SmartTube plays in the foreground.
+ * ForegroundService that keeps Karaoke KQC, Wi-Fi radio (LOW_LATENCY mode on Android 10+),
+ * and LAN/WebSocket ports (8080/8443) active while SmartTube plays in the foreground.
  */
 class KeepAliveService : Service() {
 
@@ -54,7 +54,7 @@ class KeepAliveService : Service() {
                     NotificationManager.IMPORTANCE_LOW
                 ).apply {
                     setShowBadge(false)
-                    description = "Giữ kết nối điện thoại và laptop với TV khi phát SmartTube"
+                    description = "Giữ kết nối WebSocket độ trễ thấp với điện thoại & laptop"
                 }
                 nm.createNotificationChannel(ch)
             }
@@ -70,7 +70,7 @@ class KeepAliveService : Service() {
             val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_launcher_kqc)
                 .setContentTitle("Karaoke KQC đang chạy nền")
-                .setContentText("Đang giữ kết nối LAN (8080 / 8443) với điện thoại & laptop")
+                .setContentText("Đang giữ kết nối WebSocket 2 chiều (8080 / 8443)")
                 .setOngoing(true)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
                 .setContentIntent(pi)
@@ -83,8 +83,13 @@ class KeepAliveService : Service() {
     private fun acquireLocks() {
         try {
             val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-            @Suppress("DEPRECATION")
-            val wl = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "KaraokeKQC:ServiceWifi")
+            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+            } else {
+                @Suppress("DEPRECATION")
+                WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            }
+            val wl = wm.createWifiLock(mode, "KaraokeKQC:ServiceWifi")
             wl.setReferenceCounted(false)
             if (!wl.isHeld) wl.acquire()
             wifiLock = wl

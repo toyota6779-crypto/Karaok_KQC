@@ -11,8 +11,8 @@ android {
         applicationId "vn.thanhnguyen.karaokekqc"
         minSdk 24
         targetSdk 34
-        versionCode 27
-        versionName "4.3.0"
+        versionCode 29
+        versionName "5.1.0"
     }
 
     buildTypes {

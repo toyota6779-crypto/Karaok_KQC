@@ -145,7 +145,7 @@ svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 <script>
 const token=new URLSearchParams(location.search).get('token');let waitingSignature='',tone=0,lostMessage=false,scoreAt=null,msgTimer=0,current=null,ctlMode='basic',overlayOk=true;
 const $=id=>document.getElementById(id);
-let kqcWs=null,wsOpen=false,wsPending=new Map(),wsSeq=0,wsRetryTimer=0,wsPingTimer=0;
+let kqcWs=null,wsOpen=false,wsPending=new Map(),wsSeq=0,wsRetryTimer=0,wsPingTimer=0,wsRetryAttempt=0,wsRttMs=null,wsPingSentAt=0,tvBuffering=false,tvSpeed=1,serverClockOffsetMs=0;
 function applyStateObj(j){
   controls(j);
   const cur=$('current'),curKey=j.current?j.current.key:'';
@@ -169,6 +169,20 @@ function applyStateObj(j){
   });
   if(!(j.waiting||[]).length)box.append(el('div','status','Trống'));
 }
+function scheduleWsReconnect(){
+  if(disconnected)return;
+  const base=Math.min(4000,300*Math.pow(2,Math.min(wsRetryAttempt,4)));
+  const jitter=Math.floor(Math.random()*250);
+  wsRetryAttempt++;
+  clearTimeout(wsRetryTimer);
+  wsRetryTimer=setTimeout(connectWs,base+jitter);
+}
+function sendWsPing(){
+  if(wsOpen&&kqcWs&&kqcWs.readyState===1){
+    wsPingSentAt=Date.now();
+    try{kqcWs.send(JSON.stringify({cmd:'ping',reqId:'p'+wsPingSentAt}))}catch(_){}
+  }
+}
 function connectWs(){
   if(disconnected||!('WebSocket' in window))return;
   clearTimeout(wsRetryTimer);
@@ -177,15 +191,32 @@ function connectWs(){
     const ws=new WebSocket(proto+location.host+'/ws?token='+encodeURIComponent(token||''));
     kqcWs=ws;
     ws.onopen=()=>{
-      wsOpen=true;fails=0;setConn(true);
+      wsOpen=true;wsRetryAttempt=0;fails=0;setConn(true);
       if(lostMessage){lostMessage=false;message('')}
       clearInterval(wsPingTimer);
-      wsPingTimer=setInterval(()=>{if(wsOpen&&kqcWs&&kqcWs.readyState===1)try{kqcWs.send(JSON.stringify({cmd:'ping',reqId:'p'+Date.now()}))}catch(_){}},12000);
+      sendWsPing();
+      wsPingTimer=setInterval(sendWsPing,8000);
     };
     ws.onmessage=ev=>{
       try{
         const m=JSON.parse(ev.data);
-        if(m.type==='state'){fails=0;setConn(true);if(lostMessage){lostMessage=false;message('')}applyStateObj(m);return}
+        if(m.type==='pong'){
+          if(wsPingSentAt>0){wsRttMs=Math.max(1,Date.now()-wsPingSentAt);setConn(true)}
+          return;
+        }
+        if(m.type==='state'){
+          fails=0;
+          if(typeof m.serverTimeMs==='number'){
+            const estOffset=m.serverTimeMs-Date.now();
+            serverClockOffsetMs=serverClockOffsetMs?serverClockOffsetMs*0.8+estOffset*0.2:estOffset;
+          }
+          tvBuffering=!!m.isBuffering;
+          if(typeof m.speed==='number'&&m.speed>0)tvSpeed=m.speed;
+          setConn(true);
+          if(lostMessage){lostMessage=false;message('')}
+          applyStateObj(m);
+          return;
+        }
         if(m.reqId&&wsPending.has(m.reqId)){
           const p=wsPending.get(m.reqId);wsPending.delete(m.reqId);clearTimeout(p.t);
           if(m.ok===false)p.rej(Error(m.error||'TV từ chối lệnh'));else p.res(m);
@@ -193,13 +224,13 @@ function connectWs(){
       }catch(_){}
     };
     ws.onclose=()=>{
-      wsOpen=false;clearInterval(wsPingTimer);
+      wsOpen=false;wsRttMs=null;clearInterval(wsPingTimer);
       wsPending.forEach(p=>{clearTimeout(p.t);p.rej(Error('TV tạm mất kết nối'))});wsPending.clear();
-      if(!disconnected)wsRetryTimer=setTimeout(connectWs,1200);
+      scheduleWsReconnect();
     };
     ws.onerror=()=>{try{ws.close()}catch(_){}};
   }catch(_){
-    wsOpen=false;if(!disconnected)wsRetryTimer=setTimeout(connectWs,2000);
+    wsOpen=false;scheduleWsReconnect();
   }
 }
 function wsSend(cmd,data){
@@ -523,7 +554,7 @@ $('addLink').onclick=async()=>{try{await add($('link').value,$('title').value);$
 function act(name,label,path,key,cls){const b=iconBtn(name,label,cls);b.onclick=async()=>{try{await api(path,{key});await refresh()}catch(e){message(e.message)}};return b}
 async function refresh(){if(wsOpen){try{kqcWs.send(JSON.stringify({cmd:'state',reqId:'s'+Date.now()}));return}catch(_){}}const j=await api('/state?phone=1');applyStateObj(j)}
 let pollTimer=0,fails=0,polling=false,disconnected=false;
-function setConn(on){const c=$('conn');c.className='dot '+(on?'on':'off');c.setAttribute('aria-label',on?'Đã kết nối':'Mất kết nối')}
+function setConn(on){const c=$('conn');c.className='dot '+(on?'on':'off');const label=on?(wsOpen?'WebSocket'+(wsRttMs!==null?' '+wsRttMs+'ms':''):'HTTP dự phòng'):'Mất kết nối';c.setAttribute('aria-label',label);c.title=label}
 async function poll(){if(polling||disconnected)return;if(wsOpen){pollTimer=setTimeout(poll,3000);return}polling=true;clearTimeout(pollTimer);try{await refresh();fails=0;setConn(true);if(lostMessage){lostMessage=false;message('')}}catch(e){fails++;setConn(false);if(fails>=8){lostMessage=true;message('Mất kết nối với TV · Đang tự kết nối lại…',true)}}finally{polling=false;if(!disconnected)pollTimer=setTimeout(poll,document.hidden?6000:fails?Math.min(1200*fails,4000):2500)}}
 $('disconnect').onclick=async()=>{disconnected=true;clearTimeout(pollTimer);clearTimeout(wsRetryTimer);clearInterval(wsPingTimer);if(kqcWs)try{kqcWs.close()}catch(_){};$('gone').hidden=false;while(polling)await new Promise(r=>setTimeout(r,50));try{await api('/disconnect',{})}catch(e){}};
 $('reconnect').onclick=()=>{disconnected=false;fails=0;$('gone').hidden=true;connectWs();poll()};
@@ -644,21 +675,27 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(!wsOpe
     }
   }
 
+  let lastRate = 1.0;
   function syncDesktopPlayer(){
     const cur = (typeof current !== 'undefined' && current) ? current : null;
     const id = cur ? (cur.id || '') : '';
     const title = cur ? (cur.title || 'Đang phát') : 'Karaoke KQC · Chưa có bài phát';
     if(titleEl.textContent !== title) titleEl.textContent = title;
     const hasRealTvDur = (typeof tl !== 'undefined' && tl.dur > 1000);
+    const isBuf = (typeof tvBuffering !== 'undefined' && tvBuffering);
+    const spd = (typeof tvSpeed !== 'undefined' && tvSpeed > 0) ? tvSpeed : 1;
+    const rttHalf = (typeof wsRttMs === 'number' && wsRttMs > 0) ? wsRttMs * 0.5 : 0;
     const liveTvMs = (typeof tl !== 'undefined' && tl.pos > 0)
-      ? tl.pos + (tl.paused ? 0 : Math.max(0, Date.now() - tl.at))
+      ? tl.pos + ((tl.paused || isBuf) ? 0 : Math.max(0, Date.now() - tl.at + rttHalf) * spd)
       : 0;
-    const tvSec = Math.floor(liveTvMs / 1000);
+    const tvSecExact = liveTvMs / 1000;
+    const tvSec = Math.floor(tvSecExact);
     const tvPaused = (typeof tl !== 'undefined') ? !!tl.paused : false;
 
     if(id !== lastId){
       lastId = id;
       lastPaused = tvPaused;
+      lastRate = 1.0;
       lastDriftFixAt = Date.now();
       if(!id){
         if(dpPlayer && typeof dpPlayer.stopVideo === 'function'){ try{dpPlayer.stopVideo()}catch(_){} }
@@ -675,18 +712,30 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(!wsOpe
         lastPaused = tvPaused;
         try { if(tvPaused) dpPlayer.pauseVideo(); else dpPlayer.playVideo(); } catch(_){}
       }
-      // Drift-correction: lock laptop video within ~2.5s of SmartTube on TV
-      if(hasRealTvDur && !tvPaused && Date.now() - lastDriftFixAt > 3500){
+      // Watch-Party / SyncPlay smooth drift correction:
+      // < 0.35s: locked (1.0x) | 0.35s–2.0s: smooth 0.95x/1.05x | > 2.0s: hard seek
+      if(hasRealTvDur && !tvPaused && !isBuf){
         try {
-          const pcSec = dpPlayer.getCurrentTime ? dpPlayer.getCurrentTime() : tvSec;
-          if(Math.abs(pcSec - tvSec) > 2.5){
-            dpPlayer.seekTo(tvSec, true);
+          const pcSec = dpPlayer.getCurrentTime ? dpPlayer.getCurrentTime() : tvSecExact;
+          const drift = pcSec - tvSecExact;
+          const absD = Math.abs(drift);
+          if(absD > 2.0 && Date.now() - lastDriftFixAt > 2200){
+            dpPlayer.seekTo(tvSecExact, true);
+            if(lastRate !== 1.0 && dpPlayer.setPlaybackRate){ dpPlayer.setPlaybackRate(1.0); lastRate = 1.0; }
             lastDriftFixAt = Date.now();
+          } else if(absD >= 0.35 && dpPlayer.setPlaybackRate){
+            const targetRate = drift > 0 ? 0.95 : 1.05;
+            if(lastRate !== targetRate){ dpPlayer.setPlaybackRate(targetRate); lastRate = targetRate; }
+          } else if(lastRate !== 1.0 && dpPlayer.setPlaybackRate){
+            dpPlayer.setPlaybackRate(1.0);
+            lastRate = 1.0;
           }
         } catch(_){}
+      } else if(lastRate !== 1.0 && dpPlayer.setPlaybackRate){
+        try { dpPlayer.setPlaybackRate(1.0); lastRate = 1.0; } catch(_){}
       }
     }
   }
-  setInterval(syncDesktopPlayer, 1000);
+  setInterval(syncDesktopPlayer, 500);
 })();
 </script></body></html>

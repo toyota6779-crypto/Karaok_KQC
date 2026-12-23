@@ -43,7 +43,10 @@ class LanHttpServer(
 ) {
     private var serverSocket: ServerSocket? = null
     private var sslServerSocket: SSLServerSocket? = null
-    private val pool = Executors.newFixedThreadPool(28)
+    private val pool = Executors.newFixedThreadPool(24)
+    private val wsExecutor = Executors.newCachedThreadPool { r ->
+        Thread(r, "KQC-WS").apply { isDaemon = true }
+    }
     private var broadcaster: ScheduledExecutorService? = null
     private val wsClients = CopyOnWriteArrayList<WsClient>()
 
@@ -101,6 +104,11 @@ class LanHttpServer(
     fun start() {
         if (running) return
         running = true
+        SmartTubeBridge.onStateChanged = {
+            if (running && wsClients.isNotEmpty()) {
+                wsExecutor.execute { broadcastState() }
+            }
+        }
 
         // 1. HTTP + WS server on port 8080
         pool.execute {
@@ -177,7 +185,7 @@ class LanHttpServer(
                 try {
                     broadcastState()
                     tick++
-                    if (tick % 15 == 0) {
+                    if (tick % 10 == 0) {
                         for (c in wsClients) {
                             if (!c.sendPing()) {
                                 wsClients.remove(c)
@@ -193,6 +201,7 @@ class LanHttpServer(
 
     fun stop() {
         running = false
+        SmartTubeBridge.onStateChanged = null
         httpReady = false
         httpsReady = false
         try { broadcaster?.shutdownNow() } catch (_: Exception) {}
@@ -203,6 +212,7 @@ class LanHttpServer(
         try { sslServerSocket?.close() } catch (_: Exception) {}
         serverSocket = null
         sslServerSocket = null
+        wsExecutor.shutdownNow()
         pool.shutdownNow()
     }
 
@@ -226,6 +236,10 @@ class LanHttpServer(
             state.durMsOverride = -1L
         }
         return state.toStateJson()
+            .put("serverTimeMs", System.currentTimeMillis())
+            .put("isBuffering", snap?.isBuffering ?: false)
+            .put("speed", snap?.speed?.toDouble() ?: 1.0)
+            .put("wsCount", wsClients.size)
     }
 
     fun broadcastState() {
@@ -285,9 +299,14 @@ class LanHttpServer(
             }
             "/next" -> {
                 val next = state.nextSong()
-                if (next != null) listener.onPlaySong(next) else listener.onNext()
+                if (next != null) {
+                    listener.onPlaySong(next)
+                } else {
+                    state.paused = true
+                    listener.onNext()
+                }
                 broadcastState()
-                JSONObject().put("ok", true)
+                JSONObject().put("ok", true).put("paused", state.paused)
             }
             "/prev" -> {
                 val prev = state.prevSong()
@@ -351,7 +370,9 @@ class LanHttpServer(
         out.write(handshake)
         out.flush()
 
-        socket.soTimeout = 0 // Keep persistent 2-way WebSocket open cleanly
+        socket.keepAlive = true
+        socket.tcpNoDelay = true
+        socket.soTimeout = 45000 // Reap half-open dead sockets automatically after 45s
         val wsClient = WsClient(socket, out)
         wsClients.add(wsClient)
         wsClient.sendText(refreshLiveStateJson().put("type", "state").toString())
@@ -409,19 +430,21 @@ class LanHttpServer(
     }
 
     private fun handleClient(socket: Socket) {
+        var handedOffToWs = false
         try {
-            socket.use { s ->
+            val s = socket
+            run {
                 s.soTimeout = 15000
                 s.tcpNoDelay = true
                 val input = BufferedInputStream(s.getInputStream())
                 val out = s.getOutputStream()
 
-                val headerBytes = readHeaders(input) ?: return
+                val headerBytes = readHeaders(input) ?: return@run
                 val headerText = String(headerBytes, Charsets.UTF_8)
                 val lines = headerText.split("\r\n")
-                if (lines.isEmpty()) return
+                if (lines.isEmpty()) return@run
                 val firstLine = lines[0].split(" ")
-                if (firstLine.size < 2) return
+                if (firstLine.size < 2) return@run
                 val method = firstLine[0].uppercase()
                 val fullPath = firstLine[1]
 
@@ -441,8 +464,15 @@ class LanHttpServer(
                 if (path == "/ws" && !wsKey.isNullOrEmpty() &&
                     (headers["upgrade"] ?: "").equals("websocket", ignoreCase = true)
                 ) {
-                    handleWebSocket(s, input, out, wsKey)
-                    return
+                    handedOffToWs = true
+                    wsExecutor.execute {
+                        try {
+                            handleWebSocket(s, input, out, wsKey)
+                        } finally {
+                            try { s.close() } catch (_: Exception) {}
+                        }
+                    }
+                    return@run
                 }
 
                 val contentLength = headers["content-length"]?.toIntOrNull() ?: 0
@@ -459,7 +489,7 @@ class LanHttpServer(
 
                 if (method == "OPTIONS") {
                     sendResponse(out, "204 No Content", "text/plain", ByteArray(0))
-                    return
+                    return@run
                 }
 
                 try {
@@ -518,6 +548,10 @@ class LanHttpServer(
                 }
             }
         } catch (_: Exception) {
+        } finally {
+            if (!handedOffToWs) {
+                try { socket.close() } catch (_: Exception) {}
+            }
         }
     }
 

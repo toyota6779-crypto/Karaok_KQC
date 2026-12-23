@@ -6,14 +6,16 @@ import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 
 /**
- * Full 2-way MediaSession bridge between Karaoke KQC LAN remote (Laptop/Phone) and SmartTube.
- * Allows real play/pause, seekTo(ms), skipToNext/Previous, and live position/duration sync
- * once Notification Access is granted once on TV.
+ * Event-driven 2-way MediaSession bridge between Karaoke KQC LAN/WebSocket remotes
+ * and SmartTube. Registers a real MediaController.Callback so play/pause/seek/track
+ * changes push immediately (< 50ms) over WebSocket instead of polling every second.
  */
 object SmartTubeBridge {
 
@@ -31,13 +33,58 @@ object SmartTubeBridge {
         val durMs: Long,
         val isPaused: Boolean,
         val isPlaying: Boolean,
+        val isBuffering: Boolean,
         val isEnded: Boolean,
+        val speed: Float,
         val title: String
     )
 
     @Volatile private var activeController: MediaController? = null
     @Volatile private var activePkg: String = ""
     @Volatile private var listenerConnected: Boolean = false
+    @Volatile var onStateChanged: (() -> Unit)? = null
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var lastNotifyAt = 0L
+    private val notifyRunnable = Runnable {
+        lastNotifyAt = SystemClock.elapsedRealtime()
+        onStateChanged?.invoke()
+    }
+
+    private val controllerCallback = object : MediaController.Callback() {
+        override fun onPlaybackStateChanged(state: PlaybackState?) {
+            dispatchStateChanged()
+        }
+
+        override fun onMetadataChanged(metadata: MediaMetadata?) {
+            dispatchStateChanged()
+        }
+
+        override fun onSessionDestroyed() {
+            detachCallback()
+            activeController = null
+            activePkg = ""
+            dispatchStateChanged()
+        }
+    }
+
+    private fun dispatchStateChanged() {
+        val now = SystemClock.elapsedRealtime()
+        val elapsed = now - lastNotifyAt
+        mainHandler.removeCallbacks(notifyRunnable)
+        if (elapsed >= 80L) {
+            mainHandler.post(notifyRunnable)
+        } else {
+            mainHandler.postDelayed(notifyRunnable, 80L - elapsed)
+        }
+    }
+
+    private fun detachCallback() {
+        try {
+            activeController?.unregisterCallback(controllerCallback)
+        } catch (_: Exception) {
+        }
+    }
 
     fun isNotificationAccessEnabled(context: Context): Boolean {
         return try {
@@ -57,21 +104,36 @@ object SmartTubeBridge {
     fun onServiceBound(connected: Boolean) {
         listenerConnected = connected
         if (!connected) {
+            detachCallback()
             activeController = null
             activePkg = ""
+            dispatchStateChanged()
         }
     }
 
     fun updateSessions(controllers: List<MediaController>?) {
         if (controllers.isNullOrEmpty()) {
-            activeController = null
-            activePkg = ""
+            if (activeController != null) {
+                detachCallback()
+                activeController = null
+                activePkg = ""
+                dispatchStateChanged()
+            }
             return
         }
         val preferred = controllers.firstOrNull { it.packageName in SMARTTUBE_PACKAGES }
         val chosen = preferred ?: controllers.firstOrNull()
-        activeController = chosen
-        activePkg = chosen?.packageName ?: ""
+        val sameToken = activeController?.sessionToken == chosen?.sessionToken
+        if (!sameToken) {
+            detachCallback()
+            activeController = chosen
+            activePkg = chosen?.packageName ?: ""
+            try {
+                chosen?.registerCallback(controllerCallback, mainHandler)
+            } catch (_: Exception) {
+            }
+            dispatchStateChanged()
+        }
     }
 
     fun refreshSessions(context: Context) {
@@ -96,25 +158,30 @@ object SmartTubeBridge {
             val pb = ctrl.playbackState
             val meta = ctrl.metadata
             val stateCode = pb?.state ?: PlaybackState.STATE_NONE
+            val isBuffering = stateCode == PlaybackState.STATE_BUFFERING || stateCode == PlaybackState.STATE_CONNECTING
             val isPlaying = stateCode == PlaybackState.STATE_PLAYING || stateCode == PlaybackState.STATE_FAST_FORWARDING
             val isPaused = stateCode == PlaybackState.STATE_PAUSED || stateCode == PlaybackState.STATE_STOPPED || stateCode == PlaybackState.STATE_NONE
             val durMs = meta?.getLong(MediaMetadata.METADATA_KEY_DURATION)?.coerceAtLeast(0L) ?: 0L
+            val speed = if (pb != null && pb.playbackSpeed > 0f) pb.playbackSpeed else 1f
             var posMs = pb?.position?.coerceAtLeast(0L) ?: 0L
-            if (isPlaying && pb != null && pb.lastPositionUpdateTime > 0L) {
+            if (isPlaying && !isBuffering && pb != null && pb.lastPositionUpdateTime > 0L) {
                 val delta = (SystemClock.elapsedRealtime() - pb.lastPositionUpdateTime).coerceAtLeast(0L)
-                val speed = if (pb.playbackSpeed > 0f) pb.playbackSpeed else 1f
                 posMs += (delta * speed).toLong()
             }
             if (durMs > 0L && posMs > durMs) posMs = durMs
             val title = meta?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: ""
-            val isEnded = durMs > 5000L && posMs >= (durMs - 1500L) && (stateCode == PlaybackState.STATE_STOPPED || stateCode == PlaybackState.STATE_PAUSED)
+            val nearEnd = durMs > 10000L && posMs >= (durMs - 1200L)
+            val stoppedNearEnd = durMs > 5000L && posMs >= (durMs - 4000L) && (stateCode == PlaybackState.STATE_STOPPED || stateCode == PlaybackState.STATE_NONE)
+            val isEnded = nearEnd || stoppedNearEnd
             PlaybackSnapshot(
                 pkg = activePkg,
                 posMs = posMs,
                 durMs = durMs,
                 isPaused = isPaused,
                 isPlaying = isPlaying,
+                isBuffering = isBuffering,
                 isEnded = isEnded,
+                speed = speed,
                 title = title
             )
         } catch (_: Exception) {
