@@ -6,6 +6,13 @@
     android:background="#000000"
     android:keepScreenOn="true">
 
+    <androidx.media3.ui.PlayerView
+        android:id="@+id/exoPlayerView"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#000000"
+        android:visibility="gone" />
+
     <WebView
         android:id="@+id/playerWebView"
         android:layout_width="match_parent"
@@ -78,7 +85,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:text="Trình phát TV: Đang kiểm tra SmartTube..."
+            android:text="Trình phát TV: ExoPlayer tích hợp sẵn (All-In-One · không cần SmartTube)"
             android:textColor="#4ade80"
             android:textSize="15sp" />
 
@@ -87,7 +94,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:text="Mã QR nổi trên SmartTube: Đang kiểm tra quyền..."
+            android:text="Chế độ chạy: Tiền cảnh 1 app duy nhất (giống VXM Karaoke)"
             android:textColor="#8d8d98"
             android:textSize="14sp" />
 
@@ -96,7 +103,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:text="Toàn quyền điều khiển SmartTube: Đang kiểm tra..."
+            android:text="Kết nối LAN / WebSocket 2 chiều ổn định · không cần cấp quyền ADB"
             android:textColor="#8d8d98"
             android:textSize="14sp" />
 

@@ -1,0 +1,15 @@
+KARAOKE KQC - PHƯƠNG ÁN 1: ALL-IN-ONE (KIẾN TRÚC GIỐNG VXM KARAOKE)
+Phiên bản: v6.0.0-PA1 (versionCode 30)
+© Bản quyền: Thanh Nguyễn · SĐT: 0922336779 - 0923236779
+
+LỢI ÍCH CHÍNH:
+1. KHÔNG CẦN SMARTTUBE RỜI — mọi thứ chạy trong 1 app duy nhất ở tiền cảnh.
+2. TV Xiaomi HyperOS KHÔNG bao giờ bóp mạng hay đóng băng WebSocket của app đang phát nhạc.
+3. KHÔNG CẦN chạy lệnh ADB cấp quyền "Hiển thị trên ứng dụng khác" hay "Truy cập thông báo".
+4. Phát trực tiếp bằng Android Media3 ExoPlayer 1.4.1 + NewPipeExtractor v0.24.4 (không quảng cáo).
+5. Toàn quyền Play / Tạm dừng / Tua / Tới / Lùi từ remote — hết bài & trống hàng đợi TV tự động dừng và hiện lại màn hình QR.
+6. Giao diện remote laptop đã gỡ bỏ iframe YouTube bị lỗi "Video này không hoạt động" → thay bằng ảnh bìa HD + bảng điều khiển siêu nhẹ.
+
+LƯU Ý:
+- Nếu sau này YouTube đổi thuật toán chặn luồng tách trực tiếp, chỉ cần nâng số phiên bản NewPipeExtractor trong file app/build.gradle (hoặc fallback WebView tự động chạy).
+- Giải nén và đẩy toàn bộ lên nhánh main của GitHub Actions để xuất APK.

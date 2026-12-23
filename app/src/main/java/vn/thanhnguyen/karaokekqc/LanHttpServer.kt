@@ -230,7 +230,7 @@ class LanHttpServer(
             if (state.current != null) {
                 state.paused = snap.isPaused
             }
-        } else {
+        } else if (state.controlMode != "smarttube_full") {
             state.controlMode = if (access) "smarttube_wait" else "basic"
             state.posMsOverride = -1L
             state.durMsOverride = -1L

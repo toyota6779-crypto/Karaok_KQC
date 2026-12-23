@@ -29,6 +29,12 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
+import java.util.concurrent.Executors
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -45,6 +51,10 @@ import java.net.NetworkInterface
 
 class MainActivity : AppCompatActivity(), PlayerCommandListener {
 
+    private lateinit var exoPlayerView: PlayerView
+    private var exoPlayer: ExoPlayer? = null
+    private val extractExecutor = Executors.newSingleThreadExecutor()
+    @Volatile private var usingExoPlayer = false
     private lateinit var playerWebView: WebView
     private lateinit var idleOverlay: LinearLayout
     private lateinit var miniQrCard: LinearLayout
@@ -75,7 +85,20 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
     private val netRefreshRunnable = object : Runnable {
         override fun run() {
             refreshNetworkAndQrIfChanged()
-            checkSmartTubeAutoAdvance()
+            if (usingExoPlayer) {
+                exoPlayer?.let { p ->
+                    val pos = p.currentPosition.coerceAtLeast(0L)
+                    val dur = p.duration.takeIf { it > 0L } ?: 0L
+                    state.posMsOverride = pos
+                    state.durMsOverride = dur
+                    state.posSec = (pos / 1000L).toInt()
+                    state.durSec = (dur / 1000L).toInt()
+                    state.controlMode = "smarttube_full"
+                    if (::lanServer.isInitialized) lanServer.broadcastState()
+                }
+            } else {
+                checkSmartTubeAutoAdvance()
+            }
             mainHandler.postDelayed(this, 800L)
         }
     }
@@ -136,6 +159,9 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
         enableImmersiveFullscreen()
         setContentView(R.layout.activity_main)
 
+        exoPlayerView = findViewById(R.id.exoPlayerView)
+        exoPlayerView.useController = false
+        setupExoPlayer()
         playerWebView = findViewById(R.id.playerWebView)
         idleOverlay = findViewById(R.id.idleOverlay)
         miniQrCard = findViewById(R.id.miniQrCard)
@@ -182,6 +208,9 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
         releaseKeepAliveLocks()
         hideFloatingQrOverlay()
         lanServer.stop()
+        try { exoPlayer?.release() } catch (_: Exception) {}
+        exoPlayer = null
+        extractExecutor.shutdownNow()
         playerWebView.destroy()
     }
 
@@ -466,10 +495,10 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
     private fun updateEngineStatusUi() {
         val pkg = findInstalledSmartTube()
         if (pkg != null) {
-            tvPlayerEngine.text = "Trình phát TV: SmartTube sẵn sàng ($pkg)"
+            tvPlayerEngine.text = "Trình phát TV: ExoPlayer tích hợp sẵn (All-In-One · không cần SmartTube)"
             tvPlayerEngine.setTextColor(Color.parseColor("#4ade80"))
         } else {
-            tvPlayerEngine.text = "Chưa cài SmartTube (org.smarttube.stable) · Dùng trình phát dự phòng"
+            tvPlayerEngine.text = "Trình phát TV: ExoPlayer tích hợp sẵn (All-In-One · không cần SmartTube)"
             tvPlayerEngine.setTextColor(Color.parseColor("#fbbf24"))
         }
     }
@@ -590,45 +619,97 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
         }
     }
 
+    private fun setupExoPlayer() {
+        val player = ExoPlayer.Builder(this).build()
+        player.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (!usingExoPlayer) return
+                if (playbackState == Player.STATE_ENDED) {
+                    val next = state.nextSong()
+                    if (next != null) {
+                        onPlaySong(next)
+                    } else {
+                        state.paused = true
+                        onNext()
+                    }
+                    if (::lanServer.isInitialized) lanServer.broadcastState()
+                }
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (!usingExoPlayer) return
+                state.paused = !isPlaying
+                if (::lanServer.isInitialized) lanServer.broadcastState()
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                if (!usingExoPlayer) return
+                val cur = currentSong ?: return
+                usingExoPlayer = false
+                exoPlayerView.visibility = View.GONE
+                playerWebView.visibility = View.VISIBLE
+                loadWatchFallback(cur)
+                showBanner("Chuyển sang trình phát dự phòng: ${cur.title}")
+            }
+        })
+        exoPlayer = player
+        exoPlayerView.player = player
+    }
+
     override fun onPlaySong(song: SongItem) {
         mainHandler.post {
             currentSong = song
             lastAutoAdvancedKey = ""
+            usingSmartTube = false
+            usingExoPlayer = true
             state.posSec = 0
             state.durSec = 0
             state.posMsOverride = 0L
             state.durMsOverride = 0L
             state.paused = false
-
-            val smartTubePkg = findInstalledSmartTube()
-            if (smartTubePkg != null && launchInSmartTube(smartTubePkg, song)) {
-                usingSmartTube = true
-                // Keep QR idle screen ready underneath & free WebView memory while SmartTube plays
-                playerWebView.loadUrl("about:blank")
-                playerWebView.visibility = View.GONE
-                miniQrCard.visibility = View.GONE
-                idleOverlay.visibility = View.VISIBLE
-                showFloatingQrOverlay()
-                showBanner("Đang phát trên SmartTube: ${song.title}")
-            } else {
-                usingSmartTube = false
-                hideFloatingQrOverlay()
-                idleOverlay.visibility = View.GONE
-                playerWebView.visibility = View.VISIBLE
-                miniQrCard.visibility = View.VISIBLE
-                miniQrCard.bringToFront()
-                loadWatchFallback(song)
-                showBanner("Chưa cài SmartTube — phát dự phòng: ${song.title}")
-            }
-            updateEngineStatusUi()
-            updateOverlayStatusUi()
+            state.controlMode = "smarttube_full"
+            hideFloatingQrOverlay()
+            showBanner("Đang nạp: ${song.title}")
             updateQueueUi()
+
+            extractExecutor.execute {
+                val stream = YouTubeStreamExtractor.extractPlayableUrl(song.id)
+                mainHandler.post {
+                    if (currentSong?.key != song.key) return@post
+                    val player = exoPlayer
+                    if (stream != null && player != null) {
+                        usingExoPlayer = true
+                        playerWebView.loadUrl("about:blank")
+                        playerWebView.visibility = View.GONE
+                        idleOverlay.visibility = View.GONE
+                        exoPlayerView.visibility = View.VISIBLE
+                        miniQrCard.visibility = View.VISIBLE
+                        miniQrCard.bringToFront()
+                        player.setMediaItem(MediaItem.fromUri(stream.url))
+                        player.prepare()
+                        player.playWhenReady = true
+                        showBanner("Đang phát: ${song.title}")
+                    } else {
+                        usingExoPlayer = false
+                        exoPlayerView.visibility = View.GONE
+                        idleOverlay.visibility = View.GONE
+                        playerWebView.visibility = View.VISIBLE
+                        miniQrCard.visibility = View.VISIBLE
+                        miniQrCard.bringToFront()
+                        loadWatchFallback(song)
+                        showBanner("Phát dự phòng: ${song.title}")
+                    }
+                    if (::lanServer.isInitialized) lanServer.broadcastState()
+                }
+            }
         }
     }
 
-    override fun onPauseToggle() {
+        override fun onPauseToggle() {
         mainHandler.post {
-            if (usingSmartTube) {
+            if (usingExoPlayer) {
+                exoPlayer?.let { p -> if (state.paused) p.pause() else p.play() }
+            } else if (usingSmartTube) {
                 val ok = if (state.paused) SmartTubeBridge.pause() else SmartTubeBridge.play()
                 if (!ok) dispatchMediaKey(if (state.paused) KeyEvent.KEYCODE_MEDIA_PAUSE else KeyEvent.KEYCODE_MEDIA_PLAY)
             } else {
@@ -649,6 +730,8 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
                 state.posMsOverride = 0L
                 state.durMsOverride = 0L
                 hideFloatingQrOverlay()
+                try { exoPlayer?.pause(); exoPlayer?.stop(); exoPlayer?.clearMediaItems() } catch (_: Exception) {}
+                exoPlayerView.visibility = View.GONE
                 playerWebView.loadUrl("about:blank")
                 playerWebView.visibility = View.GONE
                 miniQrCard.visibility = View.GONE
@@ -692,7 +775,9 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
         mainHandler.post {
             state.posSec = posSec
             state.posMsOverride = posSec * 1000L
-            if (usingSmartTube) {
+            if (usingExoPlayer) {
+                exoPlayer?.seekTo(posSec * 1000L)
+            } else if (usingSmartTube) {
                 val ok = SmartTubeBridge.seekTo(posSec * 1000L)
                 if (!ok && posSec == 0) {
                     SmartTubeBridge.skipToPrevious()
