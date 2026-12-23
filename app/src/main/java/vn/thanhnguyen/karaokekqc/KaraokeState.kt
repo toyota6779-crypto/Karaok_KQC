@@ -31,6 +31,7 @@ class KaraokeState {
     @Volatile var scoring: Boolean = false
     @Volatile var controlMode: String = "basic"
     @Volatile var controlAccess: Boolean = false
+    @Volatile var overlayGranted: Boolean = false
 
     private val waiting = mutableListOf<SongItem>()
     private val history = mutableListOf<SongItem>()
@@ -144,6 +145,7 @@ class KaraokeState {
             put("hasPrev", history.isNotEmpty())
             put("controlMode", controlMode)
             put("controlAccess", controlAccess)
+            put("overlayGranted", overlayGranted)
         }
     }
 }

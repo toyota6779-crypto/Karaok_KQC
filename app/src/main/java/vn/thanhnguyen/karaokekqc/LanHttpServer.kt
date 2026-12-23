@@ -34,7 +34,7 @@ class LanHttpServer(
 ) {
     private var serverSocket: ServerSocket? = null
     private var sslServerSocket: SSLServerSocket? = null
-    private val pool = Executors.newCachedThreadPool()
+    private val pool = Executors.newFixedThreadPool(24)
     @Volatile private var running = false
     @Volatile var httpReady: Boolean = false
         private set
@@ -207,6 +207,8 @@ class LanHttpServer(
                         }
                         "/state" -> {
                             val access = SmartTubeBridge.isNotificationAccessEnabled(context)
+                            state.overlayGranted = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.M ||
+                                android.provider.Settings.canDrawOverlays(context)
                             state.controlAccess = access
                             val snap = if (access) SmartTubeBridge.getPlaybackSnapshot(context) else null
                             if (snap != null) {

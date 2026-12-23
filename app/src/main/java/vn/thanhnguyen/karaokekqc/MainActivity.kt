@@ -470,18 +470,27 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
     private fun launchInSmartTube(pkg: String, song: SongItem): Boolean {
         val safeId = song.id.replace(Regex("[^a-zA-Z0-9_-]"), "")
         return try {
+            // Do NOT use FLAG_ACTIVITY_SINGLE_TOP: SmartTube ignores new video URLs on some builds
+            // Use applicationContext + NEW_TASK | CLEAR_TOP so SYSTEM_ALERT_WINDOW grants BAL exemption
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$safeId")).apply {
                 setPackage(pkg)
                 addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP
                 )
             }
-            startActivity(intent)
+            applicationContext.startActivity(intent)
             true
         } catch (_: Exception) {
-            false
+            try {
+                val fallback = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$safeId")).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                }
+                applicationContext.startActivity(fallback)
+                true
+            } catch (_: Exception) {
+                false
+            }
         }
     }
 
@@ -630,10 +639,17 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
                 miniQrCard.visibility = View.GONE
                 idleOverlay.visibility = View.VISIBLE
                 if (usingSmartTube) {
-                    val backIntent = Intent(this, MainActivity::class.java).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                    // Always stop/pause SmartTube immediately so TV never keeps singing an old song
+                    if (!SmartTubeBridge.pause()) {
+                        dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PAUSE)
                     }
-                    startActivity(backIntent)
+                    try {
+                        val backIntent = Intent(applicationContext, MainActivity::class.java).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                        }
+                        applicationContext.startActivity(backIntent)
+                    } catch (_: Exception) {
+                    }
                 }
                 showBanner("Đã hết bài trong hàng chờ")
             }
