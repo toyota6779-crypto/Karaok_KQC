@@ -145,7 +145,73 @@ svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 <script>
 const token=new URLSearchParams(location.search).get('token');let waitingSignature='',tone=0,lostMessage=false,scoreAt=null,msgTimer=0,current=null,ctlMode='basic',overlayOk=true;
 const $=id=>document.getElementById(id);
-async function api(path,data,retry=1){const ctl=new AbortController(),ms=path.startsWith('/search')?15000:10000,t=setTimeout(()=>ctl.abort(),ms);try{const r=await fetch(path+(path.includes('?')?'&':'?')+'token='+encodeURIComponent(token),Object.assign({cache:'no-store',signal:ctl.signal},data?{method:'POST',headers:{'Content-Type':'application/json; charset=utf-8'},body:JSON.stringify(data)}:{}));const j=await r.json();if(!r.ok)throw Error(j.error||'Không kết nối được TV');return j}catch(e){if(retry>0&&!path.startsWith('/state')){await new Promise(ok=>setTimeout(ok,350));return api(path,data,retry-1)}if(e.name==='AbortError')throw Error('TV phản hồi chậm, đang thử lại…');if(/Failed to fetch|NetworkError|Load failed/i.test(e.message||''))throw Error('TV tạm mất kết nối, đang kết nối lại…');throw e}finally{clearTimeout(t)}}
+let kqcWs=null,wsOpen=false,wsPending=new Map(),wsSeq=0,wsRetryTimer=0,wsPingTimer=0;
+function applyStateObj(j){
+  controls(j);
+  const cur=$('current'),curKey=j.current?j.current.key:'';
+  if(cur.dataset.key!==curKey||!cur.dataset.init){
+    cur.dataset.key=curKey;cur.dataset.init=1;current=j.current;
+    const art=$('art'),old=art.querySelector('img');if(old)old.remove();
+    if(current)art.prepend(img(current.id));
+    cur.replaceChildren(el('div','t',current?current.title:'Chưa có bài'),el('div','sub'));
+    nowSub();renderCtlBadge();
+  }
+  const signature=JSON.stringify(j.waiting||[]);
+  if(signature===waitingSignature)return;
+  waitingSignature=signature;$('badge').textContent=(j.waiting||[]).length||'';
+  $('queueCount').textContent=(j.waiting||[]).length?(j.waiting||[]).length+' bài':'';
+  const box=$('waiting');box.replaceChildren();
+  (j.waiting||[]).forEach((s,i)=>{
+    const d=el('div','row qrow'),info=el('div','info'),acts=el('div','qacts');
+    info.append(el('div','t',s.title),meta(s,s.len));
+    acts.append(act('play','Phát ngay','/play',s.key),act('top','Ưu tiên','/priority',s.key),act('trash','Xóa','/remove',s.key,'del'));
+    d.append(el('span','no',String(i+1)),thumb(s),info,acts);box.append(d);
+  });
+  if(!(j.waiting||[]).length)box.append(el('div','status','Trống'));
+}
+function connectWs(){
+  if(disconnected||!('WebSocket' in window))return;
+  clearTimeout(wsRetryTimer);
+  const proto=location.protocol==='https:'?'wss://':'ws://';
+  try{
+    const ws=new WebSocket(proto+location.host+'/ws?token='+encodeURIComponent(token||''));
+    kqcWs=ws;
+    ws.onopen=()=>{
+      wsOpen=true;fails=0;setConn(true);
+      if(lostMessage){lostMessage=false;message('')}
+      clearInterval(wsPingTimer);
+      wsPingTimer=setInterval(()=>{if(wsOpen&&kqcWs&&kqcWs.readyState===1)try{kqcWs.send(JSON.stringify({cmd:'ping',reqId:'p'+Date.now()}))}catch(_){}},12000);
+    };
+    ws.onmessage=ev=>{
+      try{
+        const m=JSON.parse(ev.data);
+        if(m.type==='state'){fails=0;setConn(true);if(lostMessage){lostMessage=false;message('')}applyStateObj(m);return}
+        if(m.reqId&&wsPending.has(m.reqId)){
+          const p=wsPending.get(m.reqId);wsPending.delete(m.reqId);clearTimeout(p.t);
+          if(m.ok===false)p.rej(Error(m.error||'TV từ chối lệnh'));else p.res(m);
+        }
+      }catch(_){}
+    };
+    ws.onclose=()=>{
+      wsOpen=false;clearInterval(wsPingTimer);
+      wsPending.forEach(p=>{clearTimeout(p.t);p.rej(Error('TV tạm mất kết nối'))});wsPending.clear();
+      if(!disconnected)wsRetryTimer=setTimeout(connectWs,1200);
+    };
+    ws.onerror=()=>{try{ws.close()}catch(_){}};
+  }catch(_){
+    wsOpen=false;if(!disconnected)wsRetryTimer=setTimeout(connectWs,2000);
+  }
+}
+function wsSend(cmd,data){
+  return new Promise((res,rej)=>{
+    if(!wsOpen||!kqcWs||kqcWs.readyState!==1){rej(Error('ws-closed'));return}
+    const reqId='r'+(++wsSeq);
+    const t=setTimeout(()=>{if(wsPending.has(reqId)){wsPending.delete(reqId);rej(Error('TV phản hồi chậm'))}},6000);
+    wsPending.set(reqId,{res,rej,t});
+    try{kqcWs.send(JSON.stringify({cmd,data:data||{},reqId}))}catch(e){wsPending.delete(reqId);clearTimeout(t);rej(e)}
+  });
+}
+async function api(path,data,retry=1){if(wsOpen&&!path.startsWith('/search')&&!path.startsWith('/state')){try{return await wsSend(path,data)}catch(_){}}const ctl=new AbortController(),ms=path.startsWith('/search')?15000:10000,t=setTimeout(()=>ctl.abort(),ms);try{const r=await fetch(path+(path.includes('?')?'&':'?')+'token='+encodeURIComponent(token),Object.assign({cache:'no-store',signal:ctl.signal},data?{method:'POST',headers:{'Content-Type':'application/json; charset=utf-8'},body:JSON.stringify(data)}:{}));const j=await r.json();if(!r.ok)throw Error(j.error||'Không kết nối được TV');return j}catch(e){if(retry>0&&!path.startsWith('/state')){await new Promise(ok=>setTimeout(ok,350));return api(path,data,retry-1)}if(e.name==='AbortError')throw Error('TV phản hồi chậm, đang thử lại…');if(/Failed to fetch|NetworkError|Load failed/i.test(e.message||''))throw Error('TV tạm mất kết nối, đang kết nối lại…');throw e}finally{clearTimeout(t)}}
 function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e}
 function icon(name){const s=document.createElementNS('http://www.w3.org/2000/svg','svg'),u=document.createElementNS('http://www.w3.org/2000/svg','use');u.setAttribute('href','#i-'+name);s.append(u);return s}
 function iconBtn(name,label,cls){const b=el('button','ib'+(cls?' '+cls:''));b.setAttribute('aria-label',label);b.append(icon(name));return b}
@@ -455,14 +521,13 @@ let searchMode='karaoke';document.querySelectorAll('.modebtn').forEach(b=>b.oncl
 })();
 $('addLink').onclick=async()=>{try{await add($('link').value,$('title').value);$('link').value='';$('title').value=''}catch(e){message(e.message)}};
 function act(name,label,path,key,cls){const b=iconBtn(name,label,cls);b.onclick=async()=>{try{await api(path,{key});await refresh()}catch(e){message(e.message)}};return b}
-async function refresh(){const j=await api('/state?phone=1');controls(j);const cur=$('current'),curKey=j.current?j.current.key:'';if(cur.dataset.key!==curKey||!cur.dataset.init){cur.dataset.key=curKey;cur.dataset.init=1;current=j.current;const art=$('art'),old=art.querySelector('img');if(old)old.remove();if(current)art.prepend(img(current.id));cur.replaceChildren(el('div','t',current?current.title:'Chưa có bài'),el('div','sub'));nowSub();renderCtlBadge()}
-const signature=JSON.stringify(j.waiting);if(signature===waitingSignature)return;waitingSignature=signature;$('badge').textContent=j.waiting.length||'';$('queueCount').textContent=j.waiting.length?j.waiting.length+' bài':'';const box=$('waiting');box.replaceChildren();j.waiting.forEach((s,i)=>{const d=el('div','row qrow'),info=el('div','info'),acts=el('div','qacts');info.append(el('div','t',s.title),meta(s,s.len));acts.append(act('play','Phát ngay','/play',s.key),act('top','Ưu tiên','/priority',s.key),act('trash','Xóa','/remove',s.key,'del'));d.append(el('span','no',String(i+1)),thumb(s),info,acts);box.append(d)});if(!j.waiting.length)box.append(el('div','status','Trống'))}
+async function refresh(){if(wsOpen){try{kqcWs.send(JSON.stringify({cmd:'state',reqId:'s'+Date.now()}));return}catch(_){}}const j=await api('/state?phone=1');applyStateObj(j)}
 let pollTimer=0,fails=0,polling=false,disconnected=false;
 function setConn(on){const c=$('conn');c.className='dot '+(on?'on':'off');c.setAttribute('aria-label',on?'Đã kết nối':'Mất kết nối')}
-async function poll(){if(polling||disconnected)return;polling=true;clearTimeout(pollTimer);try{await refresh();fails=0;setConn(true);if(lostMessage){lostMessage=false;message('')}}catch(e){fails++;setConn(false);if(fails>=8){lostMessage=true;message('Mất kết nối với TV · Đang tự kết nối lại…',true)}}finally{polling=false;if(!disconnected)pollTimer=setTimeout(poll,document.hidden?6000:fails?Math.min(1200*fails,4000):2500)}}
-$('disconnect').onclick=async()=>{disconnected=true;clearTimeout(pollTimer);$('gone').hidden=false;while(polling)await new Promise(r=>setTimeout(r,50));try{await api('/disconnect',{})}catch(e){}};
-$('reconnect').onclick=()=>{disconnected=false;fails=0;$('gone').hidden=true;poll()};
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll()});addEventListener('online',poll);addEventListener('pageshow',poll);addEventListener('focus',poll);poll();
+async function poll(){if(polling||disconnected)return;if(wsOpen){pollTimer=setTimeout(poll,3000);return}polling=true;clearTimeout(pollTimer);try{await refresh();fails=0;setConn(true);if(lostMessage){lostMessage=false;message('')}}catch(e){fails++;setConn(false);if(fails>=8){lostMessage=true;message('Mất kết nối với TV · Đang tự kết nối lại…',true)}}finally{polling=false;if(!disconnected)pollTimer=setTimeout(poll,document.hidden?6000:fails?Math.min(1200*fails,4000):2500)}}
+$('disconnect').onclick=async()=>{disconnected=true;clearTimeout(pollTimer);clearTimeout(wsRetryTimer);clearInterval(wsPingTimer);if(kqcWs)try{kqcWs.close()}catch(_){};$('gone').hidden=false;while(polling)await new Promise(r=>setTimeout(r,50));try{await api('/disconnect',{})}catch(e){}};
+$('reconnect').onclick=()=>{disconnected=false;fails=0;$('gone').hidden=true;connectWs();poll()};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(!wsOpen)connectWs();poll()}});addEventListener('online',()=>{connectWs();poll()});addEventListener('pageshow',()=>{connectWs();poll()});addEventListener('focus',()=>{if(!wsOpen)connectWs();poll()});connectWs();poll();
 
 (()=>{
   const isDesktop = () => window.innerWidth >= 900 && !/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
@@ -535,35 +600,91 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll()});a
   });
 
   let lastPaused = null;
-  function sendIframeCmd(fn, args){
-    const ifr = stage.querySelector('iframe');
-    if(!ifr || !ifr.contentWindow) return;
-    try { ifr.contentWindow.postMessage(JSON.stringify({event:'command', func:fn, args:args||[]}), '*'); } catch(_){}
+  let dpPlayer = null;
+  let dpReady = false;
+  let ytApiLoaded = false;
+  let lastDriftFixAt = 0;
+
+  function ensureYtApi(){
+    if(ytApiLoaded) return;
+    ytApiLoaded = true;
+    const s = document.createElement('script');
+    s.src = 'https://www.youtube.com/iframe_api';
+    document.head.appendChild(s);
   }
+  ensureYtApi();
+
+  function createOrLoadPlayer(id, startSec){
+    if(dpPlayer && dpReady && typeof dpPlayer.loadVideoById === 'function'){
+      dpPlayer.loadVideoById({ videoId: id, startSeconds: startSec > 2 ? startSec : 0 });
+      return;
+    }
+    stage.innerHTML = '<div id="dpYtHost" style="position:absolute;inset:0;width:100%;height:100%"></div>';
+    if(window.YT && window.YT.Player){
+      dpReady = false;
+      dpPlayer = new YT.Player('dpYtHost', {
+        width: '100%',
+        height: '100%',
+        videoId: id,
+        host: 'https://www.youtube-nocookie.com',
+        playerVars: {
+          autoplay: 1, rel: 0, modestbranding: 1, playsinline: 1,
+          iv_load_policy: 3, cc_load_policy: 0, start: startSec > 2 ? startSec : 0
+        },
+        events: {
+          onReady: () => { dpReady = true; }
+        }
+      });
+    } else {
+      const startParam = startSec > 2 ? '&start=' + startSec : '';
+      const targetSrc = 'https://www.youtube-nocookie.com/embed/' + encodeURIComponent(id) +
+        '?enablejsapi=1&autoplay=1&rel=0&modestbranding=1&playsinline=1&iv_load_policy=3&cc_load_policy=0&vq=hd720' + startParam;
+      stage.innerHTML = '<iframe data-vid="' + id + '" src="' + targetSrc +
+        '" allow="autoplay; encrypted-media; fullscreen" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>';
+    }
+  }
+
   function syncDesktopPlayer(){
     const cur = (typeof current !== 'undefined' && current) ? current : null;
     const id = cur ? (cur.id || '') : '';
     const title = cur ? (cur.title || 'Đang phát') : 'Karaoke KQC · Chưa có bài phát';
     if(titleEl.textContent !== title) titleEl.textContent = title;
-    const tvSec = (typeof tl !== 'undefined' && tl.pos > 0) ? Math.floor(tl.pos / 1000) : 0;
+    const hasRealTvDur = (typeof tl !== 'undefined' && tl.dur > 1000);
+    const liveTvMs = (typeof tl !== 'undefined' && tl.pos > 0)
+      ? tl.pos + (tl.paused ? 0 : Math.max(0, Date.now() - tl.at))
+      : 0;
+    const tvSec = Math.floor(liveTvMs / 1000);
     const tvPaused = (typeof tl !== 'undefined') ? !!tl.paused : false;
+
     if(id !== lastId){
       lastId = id;
       lastPaused = tvPaused;
+      lastDriftFixAt = Date.now();
       if(!id){
+        if(dpPlayer && typeof dpPlayer.stopVideo === 'function'){ try{dpPlayer.stopVideo()}catch(_){} }
+        dpPlayer = null; dpReady = false;
         stage.innerHTML = '<div class="dplayer-idle"><b>KARAOKE KQC</b>Chọn bài hát bên dưới để phát đồng bộ trên TV và laptop</div>';
         return;
       }
-      const startParam = tvSec > 2 ? '&start=' + tvSec : '';
-      const targetSrc = 'https://www.youtube-nocookie.com/embed/' + encodeURIComponent(id) +
-        '?enablejsapi=1&autoplay=1&rel=0&modestbranding=1&playsinline=1&iv_load_policy=3&cc_load_policy=0&vq=hd720' + startParam;
-      stage.innerHTML = '<iframe data-vid="' + id + '" src="' + targetSrc +
-        '" allow="autoplay; encrypted-media; fullscreen" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>';
+      createOrLoadPlayer(id, tvSec);
       return;
     }
-    if(id && lastPaused !== tvPaused){
-      lastPaused = tvPaused;
-      sendIframeCmd(tvPaused ? 'pauseVideo' : 'playVideo', []);
+
+    if(id && dpPlayer && dpReady){
+      if(lastPaused !== tvPaused){
+        lastPaused = tvPaused;
+        try { if(tvPaused) dpPlayer.pauseVideo(); else dpPlayer.playVideo(); } catch(_){}
+      }
+      // Drift-correction: lock laptop video within ~2.5s of SmartTube on TV
+      if(hasRealTvDur && !tvPaused && Date.now() - lastDriftFixAt > 3500){
+        try {
+          const pcSec = dpPlayer.getCurrentTime ? dpPlayer.getCurrentTime() : tvSec;
+          if(Math.abs(pcSec - tvSec) > 2.5){
+            dpPlayer.seekTo(tvSec, true);
+            lastDriftFixAt = Date.now();
+          }
+        } catch(_){}
+      }
     }
   }
   setInterval(syncDesktopPlayer, 1000);

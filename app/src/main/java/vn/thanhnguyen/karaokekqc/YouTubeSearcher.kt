@@ -13,6 +13,17 @@ object YouTubeSearcher {
     private val ID_REGEX = Pattern.compile("(?:youtu\\.be/|v=|embed/|shorts/)([A-Za-z0-9_-]{11})")
     private val INITIAL_DATA_REGEX = Pattern.compile("var ytInitialData\\s*=\\s*(\\{.*?\\});</script>", Pattern.DOTALL)
 
+    private const val CACHE_TTL_MS = 5L * 60L * 1000L // 5 minutes
+    private const val MAX_CACHE_ENTRIES = 40
+
+    private data class CacheEntry(val json: String, val expiresAt: Long)
+
+    private val searchCache = object : LinkedHashMap<String, CacheEntry>(MAX_CACHE_ENTRIES, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CacheEntry>?): Boolean {
+            return size > MAX_CACHE_ENTRIES
+        }
+    }
+
     fun extractVideoId(raw: String): String {
         val trimmed = raw.trim()
         if (trimmed.matches(Regex("[A-Za-z0-9_-]{11}"))) return trimmed
@@ -21,10 +32,20 @@ object YouTubeSearcher {
     }
 
     fun search(query: String, mode: String = "karaoke", limit: Int = 15): JSONArray {
-        val results = JSONArray()
         val cleanQuery = query.trim()
-        if (cleanQuery.isEmpty()) return results
+        if (cleanQuery.isEmpty()) return JSONArray()
         val isKaraokeMode = !mode.equals("music", ignoreCase = true)
+        val cacheKey = (if (isKaraokeMode) "k|" else "m|") + cleanQuery.lowercase()
+        val now = System.currentTimeMillis()
+
+        synchronized(searchCache) {
+            val cached = searchCache[cacheKey]
+            if (cached != null && cached.expiresAt > now) {
+                return try { JSONArray(cached.json) } catch (_: Exception) { JSONArray() }
+            }
+        }
+
+        val results = JSONArray()
         val effectiveQuery = if (isKaraokeMode && !cleanQuery.lowercase().contains("karaoke")) {
             "$cleanQuery karaoke"
         } else {
@@ -79,7 +100,13 @@ object YouTubeSearcher {
                         put("len", len)
                         put("views", views.replace(" views", "").replace(" lượt xem", ""))
                     })
-                    if (results.length() >= limit) return results
+                    if (results.length() >= limit) break
+                }
+                if (results.length() >= limit) break
+            }
+            if (results.length() > 0) {
+                synchronized(searchCache) {
+                    searchCache[cacheKey] = CacheEntry(results.toString(), System.currentTimeMillis() + CACHE_TTL_MS)
                 }
             }
         } catch (_: Exception) {
