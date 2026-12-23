@@ -92,6 +92,15 @@
             android:textSize="14sp" />
 
         <TextView
+            android:id="@+id/tvControlStatus"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="Toàn quyền điều khiển SmartTube: Đang kiểm tra..."
+            android:textColor="#8d8d98"
+            android:textSize="14sp" />
+
+        <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="18dp"

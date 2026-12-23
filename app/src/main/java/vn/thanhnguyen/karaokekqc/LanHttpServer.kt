@@ -15,6 +15,7 @@ interface PlayerCommandListener {
     fun onPlaySong(song: SongItem)
     fun onPauseToggle()
     fun onNext()
+    fun onPrev()
     fun onSeek(posSec: Int)
     fun onToneChanged(tone: Int)
     fun onQueueUpdated()
@@ -205,6 +206,23 @@ class LanHttpServer(
                             )
                         }
                         "/state" -> {
+                            val access = SmartTubeBridge.isNotificationAccessEnabled(context)
+                            state.controlAccess = access
+                            val snap = if (access) SmartTubeBridge.getPlaybackSnapshot(context) else null
+                            if (snap != null) {
+                                state.controlMode = "smarttube_full"
+                                state.posMsOverride = snap.posMs
+                                state.durMsOverride = snap.durMs
+                                state.posSec = (snap.posMs / 1000L).toInt()
+                                state.durSec = (snap.durMs / 1000L).toInt()
+                                if (state.current != null) {
+                                    state.paused = snap.isPaused
+                                }
+                            } else {
+                                state.controlMode = if (access) "smarttube_wait" else "basic"
+                                state.posMsOverride = -1L
+                                state.durMsOverride = -1L
+                            }
                             sendJson(out, state.toStateJson())
                         }
                         "/search" -> {
@@ -257,6 +275,21 @@ class LanHttpServer(
                             if (next != null) listener.onPlaySong(next) else listener.onNext()
                             sendJson(out, JSONObject().put("ok", true))
                         }
+                        "/prev" -> {
+                            val prev = state.prevSong()
+                            if (prev != null) {
+                                listener.onPlaySong(prev)
+                            } else {
+                                listener.onPrev()
+                            }
+                            sendJson(out, JSONObject().put("ok", true).put("hasPrev", state.hasPrev()))
+                        }
+                        "/restart" -> {
+                            state.posSec = 0
+                            state.posMsOverride = 0L
+                            listener.onSeek(0)
+                            sendJson(out, JSONObject().put("ok", true))
+                        }
                         "/seek" -> {
                             val json = parseJson(bodyStr)
                             val pos = if (json.has("ms")) {
@@ -265,6 +298,7 @@ class LanHttpServer(
                                 json.optInt("pos", 0).coerceAtLeast(0)
                             }
                             state.posSec = pos
+                            state.posMsOverride = pos * 1000L
                             listener.onSeek(pos)
                             sendJson(out, JSONObject().put("ok", true))
                         }

@@ -25,9 +25,23 @@ class KaraokeState {
     @Volatile var paused: Boolean = false
     @Volatile var posSec: Int = 0
     @Volatile var durSec: Int = 0
+    @Volatile var posMsOverride: Long = -1L
+    @Volatile var durMsOverride: Long = -1L
     @Volatile var tone: Int = 0
     @Volatile var scoring: Boolean = false
+    @Volatile var controlMode: String = "basic"
+    @Volatile var controlAccess: Boolean = false
+
     private val waiting = mutableListOf<SongItem>()
+    private val history = mutableListOf<SongItem>()
+
+    @Synchronized
+    private fun pushHistory(song: SongItem?) {
+        if (song == null) return
+        if (history.lastOrNull()?.key == song.key) return
+        history.add(song)
+        if (history.size > 30) history.removeAt(0)
+    }
 
     @Synchronized
     fun addSong(id: String, title: String, channel: String, len: String): SongItem {
@@ -42,6 +56,9 @@ class KaraokeState {
             current = song
             paused = false
             posSec = 0
+            durSec = 0
+            posMsOverride = 0L
+            durMsOverride = 0L
         } else {
             waiting.add(song)
         }
@@ -50,21 +67,44 @@ class KaraokeState {
 
     @Synchronized
     fun nextSong(): SongItem? {
+        pushHistory(current)
         current = if (waiting.isNotEmpty()) waiting.removeAt(0) else null
         paused = false
         posSec = 0
         durSec = 0
+        posMsOverride = 0L
+        durMsOverride = 0L
         return current
     }
+
+    @Synchronized
+    fun prevSong(): SongItem? {
+        val prev = if (history.isNotEmpty()) history.removeAt(history.lastIndex) else return null
+        current?.let { waiting.add(0, it) }
+        current = prev
+        paused = false
+        posSec = 0
+        durSec = 0
+        posMsOverride = 0L
+        durMsOverride = 0L
+        return current
+    }
+
+    @Synchronized
+    fun hasPrev(): Boolean = history.isNotEmpty()
 
     @Synchronized
     fun playByKey(key: String): SongItem? {
         val idx = waiting.indexOfFirst { it.key == key }
         if (idx >= 0) {
+            pushHistory(current)
             val s = waiting.removeAt(idx)
             current = s
             paused = false
             posSec = 0
+            durSec = 0
+            posMsOverride = 0L
+            durMsOverride = 0L
             return s
         }
         return current
@@ -91,14 +131,19 @@ class KaraokeState {
     fun toStateJson(): JSONObject {
         val arr = JSONArray()
         waiting.forEach { arr.put(it.toJson()) }
+        val outPos = if (posMsOverride >= 0L) posMsOverride else posSec * 1000L
+        val outDur = if (durMsOverride > 0L) durMsOverride else durSec * 1000L
         return JSONObject().apply {
             put("current", current?.toJson() ?: JSONObject.NULL)
             put("waiting", arr)
             put("paused", paused)
-            put("pos", posSec * 1000L)
-            put("dur", durSec * 1000L)
+            put("pos", outPos)
+            put("dur", outDur)
             put("tone", tone)
             put("scoring", scoring)
+            put("hasPrev", history.isNotEmpty())
+            put("controlMode", controlMode)
+            put("controlAccess", controlAccess)
         }
     }
 }

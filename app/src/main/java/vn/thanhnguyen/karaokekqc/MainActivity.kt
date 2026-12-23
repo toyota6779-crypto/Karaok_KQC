@@ -54,6 +54,7 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
     private lateinit var tvQueueInfo: TextView
     private lateinit var tvPlayerEngine: TextView
     private lateinit var tvOverlayStatus: TextView
+    private lateinit var tvControlStatus: TextView
     private lateinit var tvToastOverlay: TextView
 
     private val state = KaraokeState()
@@ -70,10 +71,12 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
     private var wifiLock: WifiManager.WifiLock? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var lastKnownIp: String = ""
+    private var lastAutoAdvancedKey = ""
     private val netRefreshRunnable = object : Runnable {
         override fun run() {
             refreshNetworkAndQrIfChanged()
-            mainHandler.postDelayed(this, 5000L)
+            checkSmartTubeAutoAdvance()
+            mainHandler.postDelayed(this, 2000L)
         }
     }
 
@@ -142,10 +145,12 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
         tvQueueInfo = findViewById(R.id.tvQueueInfo)
         tvPlayerEngine = findViewById(R.id.tvPlayerEngine)
         tvOverlayStatus = findViewById(R.id.tvOverlayStatus)
+        tvControlStatus = findViewById(R.id.tvControlStatus)
         tvToastOverlay = findViewById(R.id.tvToastOverlay)
 
         setupFallbackWebView()
 
+        KeepAliveService.start(this)
         acquireKeepAliveLocks()
         val ip = getLocalIpAddress()
         lastKnownIp = ip
@@ -156,6 +161,7 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
         mainHandler.postDelayed(netRefreshRunnable, 5000L)
         updateEngineStatusUi()
         updateOverlayStatusUi()
+        updateControlStatusUi()
         updateQueueUi()
     }
 
@@ -165,12 +171,14 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
         hideFloatingQrOverlay()
         updateEngineStatusUi()
         updateOverlayStatusUi()
+        updateControlStatusUi()
         updateQueueUi()
     }
 
     override fun onDestroy() {
         super.onDestroy()
         mainHandler.removeCallbacks(netRefreshRunnable)
+        if (isFinishing) KeepAliveService.stop(this)
         releaseKeepAliveLocks()
         hideFloatingQrOverlay()
         lanServer.stop()
@@ -230,6 +238,38 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
 
     private fun canDrawQrOverlay(): Boolean {
         return Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)
+    }
+
+    private fun updateControlStatusUi() {
+        val granted = SmartTubeBridge.isNotificationAccessEnabled(this)
+        if (granted) {
+            SmartTubeBridge.refreshSessions(this)
+            val connected = SmartTubeBridge.isBridgeConnected()
+            tvControlStatus.text = if (connected) {
+                "Toàn quyền điều khiển SmartTube: Đã kết nối ✓ (tua, tạm dừng, đồng bộ giờ)"
+            } else {
+                "Toàn quyền điều khiển SmartTube: Đã cấp quyền ✓ (tự kết nối khi phát bài)"
+            }
+            tvControlStatus.setTextColor(Color.parseColor("#4ade80"))
+        } else {
+            tvControlStatus.text = "Quyền điều khiển sâu SmartTube: Chưa bật 'Truy cập thông báo'"
+            tvControlStatus.setTextColor(Color.parseColor("#fbbf24"))
+        }
+    }
+
+    private fun checkSmartTubeAutoAdvance() {
+        if (!usingSmartTube) return
+        val cur = state.current ?: return
+        val snap = SmartTubeBridge.getPlaybackSnapshot(this) ?: return
+        if (snap.isEnded && lastAutoAdvancedKey != cur.key) {
+            lastAutoAdvancedKey = cur.key
+            val next = state.nextSong()
+            if (next != null) {
+                onPlaySong(next)
+            } else {
+                onNext()
+            }
+        }
     }
 
     private fun updateOverlayStatusUi() {
@@ -570,7 +610,8 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
     override fun onPauseToggle() {
         mainHandler.post {
             if (usingSmartTube) {
-                dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+                val ok = if (state.paused) SmartTubeBridge.pause() else SmartTubeBridge.play()
+                if (!ok) dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
             } else {
                 val action = if (state.paused) "v.pause();" else "v.play().catch(function(){});"
                 playerWebView.evaluateJavascript("(function(){var v=document.querySelector('video');if(v){$action}})();", null)
@@ -600,10 +641,28 @@ class MainActivity : AppCompatActivity(), PlayerCommandListener {
         }
     }
 
+    override fun onPrev() {
+        mainHandler.post {
+            if (usingSmartTube) {
+                val ok = SmartTubeBridge.skipToPrevious()
+                if (!ok) dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+                showBanner("Lùi bài trước")
+            } else {
+                onSeek(0)
+            }
+        }
+    }
+
     override fun onSeek(posSec: Int) {
         mainHandler.post {
             state.posSec = posSec
-            if (!usingSmartTube) {
+            state.posMsOverride = posSec * 1000L
+            if (usingSmartTube) {
+                val ok = SmartTubeBridge.seekTo(posSec * 1000L)
+                if (!ok && posSec == 0) {
+                    SmartTubeBridge.skipToPrevious()
+                }
+            } else {
                 playerWebView.evaluateJavascript("(function(){var v=document.querySelector('video');if(v){v.currentTime=$posSec;}})();", null)
             }
         }
